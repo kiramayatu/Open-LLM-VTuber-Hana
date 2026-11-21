@@ -1,4 +1,5 @@
 import json
+import weakref
 from pathlib import Path
 from typing import Callable
 from loguru import logger
@@ -26,6 +27,12 @@ from .translate.translate_factory import TranslateFactory
 
 from .config_manager.llm_provider import LLMProviderStore
 from .config_manager.llm_provider_runtime import resolve_managed_single_llm, managed_store_path
+from .config_manager.tts_provider import TTSProviderStore
+from .config_manager.tts_provider_runtime import (
+    managed_tts_store_path,
+    persist_active_tts_to_conf,
+    resolve_managed_tts,
+)
 
 from .config_manager import (
     Config,
@@ -74,6 +81,12 @@ class ServiceContext:
 
         self.send_text: Callable = None
         self.client_uid: str = None
+        self._session_contexts: weakref.WeakSet["ServiceContext"] = weakref.WeakSet()
+
+    def register_session_context(self, session_ctx: "ServiceContext") -> None:
+        """Track a cloned WebSocket session context so runtime provider switches propagate live."""
+        if session_ctx is not self:
+            self._session_contexts.add(session_ctx)
 
     def __str__(self):
         return (
@@ -355,17 +368,57 @@ class ServiceContext:
         else:
             logger.info("ASR already initialized with the same config.")
 
-    def init_tts(self, tts_config: TTSConfig) -> None:
-        if not self.tts_engine or (self.character_config.tts_config != tts_config):
-            logger.info(f"Initializing TTS: {tts_config.tts_model}")
+    def init_tts(self, tts_config: TTSConfig, *, force: bool = False) -> None:
+        engine_type = tts_config.tts_model
+        sub_cfg = getattr(tts_config, engine_type.lower(), None)
+        engine_kwargs = sub_cfg.model_dump() if sub_cfg is not None else {}
+        managed_tts_id = None
+
+        tts_store_file = managed_tts_store_path()
+        if tts_store_file.exists():
+            tts_store = TTSProviderStore(tts_store_file)
+            try:
+                engine_type, engine_kwargs, managed_tts_id = resolve_managed_tts(
+                    tts_config, tts_store
+                )
+            finally:
+                tts_store.close()
+
+        if (
+            force
+            or not self.tts_engine
+            or (self.character_config.tts_config != tts_config)
+            or managed_tts_id is not None
+        ):
+            if managed_tts_id:
+                logger.info(
+                    f"Initializing Managed TTS ({managed_tts_id}): {engine_type}"
+                )
+            else:
+                logger.info(f"Initializing TTS: {engine_type}")
             self.tts_engine = TTSFactory.get_tts_engine(
-                tts_config.tts_model,
-                **getattr(tts_config, tts_config.tts_model.lower()).model_dump(),
+                engine_type,
+                **engine_kwargs,
             )
             # saving config should be done after successful initialization
             self.character_config.tts_config = tts_config
         else:
             logger.info("TTS already initialized with the same config.")
+
+    async def refresh_managed_tts_provider(self) -> bool:
+        """Rebuild the default TTS engine after a managed TTS provider selection change."""
+        if not self.character_config or not self.character_config.tts_config:
+            return False
+        self.init_tts(self.character_config.tts_config, force=True)
+        for session_ctx in list(self._session_contexts):
+            session_ctx.tts_engine = self.tts_engine
+        tts_store_file = managed_tts_store_path()
+        if tts_store_file.exists():
+            with TTSProviderStore(tts_store_file) as store:
+                active = store.get_active()
+                if active is not None:
+                    persist_active_tts_to_conf(active)
+        return True
 
     def init_vad(self, vad_config: VADConfig) -> None:
         if vad_config.vad_model is None:
@@ -459,8 +512,8 @@ class ServiceContext:
     async def refresh_managed_llm_provider(self) -> bool:
         """Rebuild the default agent after a managed-provider selection change.
 
-        Existing WebSocket sessions keep their current agent reference; clients
-        should reconnect after this operation to receive the newly selected provider.
+        Also updates active WebSocket session contexts so connected clients receive
+        the newly selected LLM immediately.
         """
         if not self.character_config or not self.character_config.agent_config:
             return False
@@ -469,6 +522,8 @@ class ServiceContext:
             self.character_config.persona_prompt,
             force=True,
         )
+        for session_ctx in list(self._session_contexts):
+            session_ctx.agent_engine = self.agent_engine
         return True
 
     def init_translate(self, translator_config: TranslatorConfig) -> None:

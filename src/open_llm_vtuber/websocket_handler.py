@@ -208,6 +208,8 @@ class WebSocketHandler:
             send_text=send_text,
             client_uid=client_uid,
         )
+        if hasattr(self.default_context_cache, "register_session_context"):
+            self.default_context_cache.register_session_context(session_service_context)
         return session_service_context
 
     async def handle_websocket_communication(

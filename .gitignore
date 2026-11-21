@@ -44,6 +44,8 @@ memory.db
 memory.db.bk
 .llm_providers.sqlite3
 .llm_providers.sqlite3-*
+.tts_providers.sqlite3
+.tts_providers.sqlite3-*
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm

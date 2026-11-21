@@ -39,6 +39,12 @@ from .tts import (
     SherpaOnnxTTSConfig,
     HanaTTSTTSConfig,
 )
+from .tts_provider import (
+    TTSProvider,
+    TTSProviderCreate,
+    TTSProviderStore,
+    TTSProviderType,
+)
 from .vad import (
     VADConfig,
     SileroVADConfig,
@@ -107,6 +113,10 @@ __all__ = [
     "FishAPITTSConfig",
     "SherpaOnnxTTSConfig",
     "HanaTTSTTSConfig",
+    "TTSProvider",
+    "TTSProviderCreate",
+    "TTSProviderStore",
+    "TTSProviderType",
     # VAD related classes
     "VADConfig",
     "SileroVADConfig",
