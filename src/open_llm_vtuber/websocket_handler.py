@@ -76,6 +76,7 @@ class WebSocketHandler:
         self.current_conversation_tasks: Dict[str, Optional[asyncio.Task]] = {}
         self.default_context_cache = default_context_cache
         self.received_data_buffers: Dict[str, np.ndarray] = {}
+        self.active_history_by_conf: Dict[str, str] = {}
 
         # Message handlers mapping
         self._message_handlers = self._init_message_handlers()
@@ -103,6 +104,7 @@ class WebSocketHandler:
             "fetch-backgrounds": self._handle_fetch_backgrounds,
             "audio-play-start": self._handle_audio_play_start,
             "request-init-config": self._handle_init_config_request,
+            "init-or-resume-history": self._handle_init_or_resume_history,
             "heartbeat": self._handle_heartbeat,
         }
 
@@ -456,6 +458,86 @@ class WebSocketHandler:
                 heard_response=heard_response,
             )
 
+    async def broadcast_history_sync(
+        self,
+        conf_uid: str,
+        history_uid: str,
+        exclude_uid: Optional[str] = None,
+    ) -> None:
+        """Broadcast updated chat history messages & history list to all connected clients viewing the same character."""
+        if not conf_uid or not history_uid:
+            return
+        self.active_history_by_conf[conf_uid] = history_uid
+        messages = [
+            msg
+            for msg in get_history(conf_uid, history_uid)
+            if msg.get("role") != "system"
+        ]
+        histories = get_history_list(conf_uid)
+        sync_payload = json.dumps(
+            {
+                "type": "history-sync",
+                "conf_uid": conf_uid,
+                "history_uid": history_uid,
+                "messages": messages,
+                "histories": histories,
+            }
+        )
+        for uid, ws in list(self.client_connections.items()):
+            if uid == exclude_uid:
+                continue
+            peer_ctx = self.client_contexts.get(uid)
+            if not peer_ctx or not peer_ctx.character_config:
+                continue
+            if peer_ctx.character_config.conf_uid != conf_uid:
+                continue
+            try:
+                peer_ctx.history_uid = history_uid
+                peer_ctx.agent_engine.set_memory_from_history(
+                    conf_uid=conf_uid,
+                    history_uid=history_uid,
+                )
+                await ws.send_text(sync_payload)
+            except Exception as e:
+                logger.debug(f"Failed to broadcast history-sync to client {uid}: {e}")
+
+    async def _handle_init_or_resume_history(
+        self, websocket: WebSocket, client_uid: str, data: WSMessage
+    ) -> None:
+        """Resume the active/latest chat history for this character, or create a new one if none exists."""
+        context = self.client_contexts[client_uid]
+        conf_uid = context.character_config.conf_uid
+        histories = get_history_list(conf_uid)
+        target_uid = self.active_history_by_conf.get(conf_uid)
+        if not target_uid or not any(h.get("uid") == target_uid for h in histories):
+            target_uid = histories[0]["uid"] if histories else None
+
+        if target_uid:
+            self.active_history_by_conf[conf_uid] = target_uid
+            context.history_uid = target_uid
+            context.agent_engine.set_memory_from_history(
+                conf_uid=conf_uid,
+                history_uid=target_uid,
+            )
+            messages = [
+                msg
+                for msg in get_history(conf_uid, target_uid)
+                if msg.get("role") != "system"
+            ]
+            await websocket.send_text(
+                json.dumps(
+                    {
+                        "type": "history-sync",
+                        "conf_uid": conf_uid,
+                        "history_uid": target_uid,
+                        "messages": messages,
+                        "histories": histories,
+                    }
+                )
+            )
+        else:
+            await self._handle_create_history(websocket, client_uid, data)
+
     async def _handle_history_list_request(
         self, websocket: WebSocket, client_uid: str, data: WSMessage
     ) -> None:
@@ -475,17 +557,19 @@ class WebSocketHandler:
             return
 
         context = self.client_contexts[client_uid]
+        conf_uid = context.character_config.conf_uid
         # Update history_uid in service context
         context.history_uid = history_uid
+        self.active_history_by_conf[conf_uid] = history_uid
         context.agent_engine.set_memory_from_history(
-            conf_uid=context.character_config.conf_uid,
+            conf_uid=conf_uid,
             history_uid=history_uid,
         )
 
         messages = [
             msg
             for msg in get_history(
-                context.character_config.conf_uid,
+                conf_uid,
                 history_uid,
             )
             if msg["role"] != "system"
@@ -493,17 +577,24 @@ class WebSocketHandler:
         await websocket.send_text(
             json.dumps({"type": "history-data", "messages": messages})
         )
+        await self.broadcast_history_sync(
+            conf_uid=conf_uid,
+            history_uid=history_uid,
+            exclude_uid=client_uid,
+        )
 
     async def _handle_create_history(
         self, websocket: WebSocket, client_uid: str, data: WSMessage
     ) -> None:
         """Handle creation of new chat history"""
         context = self.client_contexts[client_uid]
-        history_uid = create_new_history(context.character_config.conf_uid)
+        conf_uid = context.character_config.conf_uid
+        history_uid = create_new_history(conf_uid)
         if history_uid:
             context.history_uid = history_uid
+            self.active_history_by_conf[conf_uid] = history_uid
             context.agent_engine.set_memory_from_history(
-                conf_uid=context.character_config.conf_uid,
+                conf_uid=conf_uid,
                 history_uid=history_uid,
             )
             await websocket.send_text(
@@ -513,6 +604,11 @@ class WebSocketHandler:
                         "history_uid": history_uid,
                     }
                 )
+            )
+            await self.broadcast_history_sync(
+                conf_uid=conf_uid,
+                history_uid=history_uid,
+                exclude_uid=client_uid,
             )
 
     async def _handle_delete_history(
@@ -524,8 +620,9 @@ class WebSocketHandler:
             return
 
         context = self.client_contexts[client_uid]
+        conf_uid = context.character_config.conf_uid
         success = delete_history(
-            context.character_config.conf_uid,
+            conf_uid,
             history_uid,
         )
         await websocket.send_text(
@@ -539,6 +636,17 @@ class WebSocketHandler:
         )
         if history_uid == context.history_uid:
             context.history_uid = None
+        if self.active_history_by_conf.get(conf_uid) == history_uid:
+            remaining = get_history_list(conf_uid)
+            next_uid = remaining[0]["uid"] if remaining else None
+            if next_uid:
+                self.active_history_by_conf[conf_uid] = next_uid
+                await self.broadcast_history_sync(
+                    conf_uid=conf_uid,
+                    history_uid=next_uid,
+                )
+            else:
+                self.active_history_by_conf.pop(conf_uid, None)
 
     async def _handle_audio_data(
         self, websocket: WebSocket, client_uid: str, data: WSMessage
@@ -609,6 +717,7 @@ class WebSocketHandler:
             received_data_buffers=self.received_data_buffers,
             current_conversation_tasks=self.current_conversation_tasks,
             broadcast_to_group=self.broadcast_to_group,
+            on_history_updated=self.broadcast_history_sync,
         )
 
     async def _handle_fetch_configs(

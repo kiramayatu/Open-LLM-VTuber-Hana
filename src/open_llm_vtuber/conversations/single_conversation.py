@@ -30,6 +30,7 @@ async def process_single_conversation(
     images: Optional[List[Dict[str, Any]]] = None,
     session_emoji: str = np.random.choice(EMOJI_LIST),
     metadata: Optional[Dict[str, Any]] = None,
+    on_history_updated: Optional[Any] = None,
 ) -> str:
     """Process a single-user conversation turn
 
@@ -77,6 +78,15 @@ async def process_single_conversation(
                 content=input_text,
                 name=context.character_config.human_name,
             )
+            if callable(on_history_updated):
+                try:
+                    await on_history_updated(
+                        context.character_config.conf_uid,
+                        context.history_uid,
+                        exclude_uid=client_uid,
+                    )
+                except Exception as sync_err:
+                    logger.debug(f"Failed to broadcast human history sync: {sync_err}")
 
         if skip_history:
             logger.debug("Skipping storing user input to history (proactive speak)")
@@ -158,6 +168,15 @@ async def process_single_conversation(
                 avatar=context.character_config.avatar,
             )
             logger.info(f"AI response: {full_response}")
+            if callable(on_history_updated):
+                try:
+                    await on_history_updated(
+                        context.character_config.conf_uid,
+                        context.history_uid,
+                        exclude_uid=client_uid,
+                    )
+                except Exception as sync_err:
+                    logger.debug(f"Failed to broadcast AI history sync: {sync_err}")
 
         return full_response  # Return accumulated full_response
 

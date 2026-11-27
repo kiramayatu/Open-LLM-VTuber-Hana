@@ -103,6 +103,73 @@ This project underwent code refactoring after version `v1.0.0` and is currently 
 
 Please refer to the [Quick Start](https://open-llm-vtuber.github.io/docs/quick-start) section in our documentation for installation.
 
+---
+
+## 🐳 Docker Self-Hosting, Mobile Web & HTTPS Setup
+
+The web interface is mobile-ready (iOS Safari & Android Chrome) with automatic origin (`http`/`https` & `ws`/`wss`) detection, multi-touch 2D/3D pinch-to-zoom, and responsive phone layouts.
+
+> **Important for Mobile Microphone & Camera (`getUserMedia`)**: Mobile browsers require a **Secure Context (`HTTPS`)** to access the microphone or camera when connecting from any address other than `localhost`. You can enable HTTPS either via **Cloudflare Tunnel** (recommended for public domain access with zero certificate warnings) or **Built-in Local HTTPS (`--https`)** (for offline/local Wi-Fi LAN use).
+
+### 1. Running with Docker Compose (Standard HTTP or Behind a Reverse Proxy)
+
+[`docker-compose.yml`](./docker-compose.yml) binds to `0.0.0.0:12393` and mounts persistent volumes for your configuration (`conf.yaml`), uploaded 2D/3D avatars (`live2d-models/`, `characters/`), chat history (`chat_history/`), and encrypted LLM/TTS provider databases (`data/`):
+
+```bash
+# Build and start the server in the background
+docker compose up -d --build
+
+# View live server logs
+docker compose logs -f open-llm-vtuber
+```
+
+### 2. Exposing Publicly with Cloudflare Tunnel (`https://` & `wss://`)
+
+When you route a Cloudflare Tunnel to `http://localhost:12393` (or `http://open-llm-vtuber:12393` inside Docker), Cloudflare automatically provides a trusted public SSL certificate (`https://your-domain.com`) and upgrades WebSocket connections to `wss://your-domain.com/client-ws`:
+
+```bash
+# Option A: Start both Open-LLM-VTuber and the built-in cloudflared sidecar container
+CLOUDFLARE_TUNNEL_TOKEN=your_cloudflare_tunnel_token \
+OLV_ALLOWED_ORIGINS=https://vtuber.yourdomain.com \
+docker compose --profile cloudflare up -d
+
+# Option B: If you already run cloudflared on your host machine, point your tunnel's
+# Public Hostname in the Cloudflare Zero Trust dashboard to:
+#   Service: HTTP -> localhost:12393
+```
+
+### 3. Direct Local Wi-Fi / LAN HTTPS (`--https` / `OLV_HTTPS=true`)
+
+If you are accessing the server directly over local Wi-Fi (`https://192.168.x.x:12393`) without a domain or Cloudflare Tunnel, enable built-in HTTPS. The server will automatically generate a 2048-bit self-signed TLS certificate (`certs/server.crt` & `certs/server.key`) containing your local LAN IP Subject Alternative Names (SANs):
+
+```bash
+# Via Docker Compose:
+OLV_HTTPS=true docker compose up -d
+
+# Or directly via Python / uv on your host machine:
+uv run run_server.py --host 0.0.0.0 --port 12393 --https
+
+# Or using your own custom SSL certificate (e.g. Tailscale cert / mkcert / Let's Encrypt):
+uv run run_server.py --host 0.0.0.0 --port 12393 \
+  --ssl-certfile /path/to/fullchain.pem \
+  --ssl-keyfile /path/to/privkey.pem
+```
+*(When opening a self-signed `https://<your-lan-ip>:12393` URL on your phone for the first time, tap **Advanced → Proceed** once to trust the certificate and unlock microphone and camera access.)*
+
+### 4. Server CLI Flags & Environment Variables
+
+| CLI Flag | Environment Variable | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--host` | `OLV_HOST` | `conf.yaml` (`127.0.0.1` or `0.0.0.0` in Docker) | Bind address (`0.0.0.0` for LAN / Docker access) |
+| `--port` | `OLV_PORT` | `conf.yaml` (`12393`) | Bind port |
+| `--https` | `OLV_HTTPS=true` | `false` | Enable direct HTTPS/WSS (auto-generates `certs/server.crt` & `certs/server.key` if not provided) |
+| `--ssl-certfile` | `OLV_SSL_CERTFILE` | `certs/server.crt` | Custom TLS certificate PEM path |
+| `--ssl-keyfile` | `OLV_SSL_KEYFILE` | `certs/server.key` | Custom TLS private key PEM path |
+| — | `OLV_ALLOWED_ORIGINS` | Private LAN & localhost | Comma-separated extra CORS origins (e.g. `https://vtuber.example.com`) |
+| — | `LLM_PROVIDER_STORE_PATH` | `.llm_providers.sqlite3` | Custom path for encrypted LLM provider SQLite DB |
+| — | `TTS_PROVIDER_STORE_PATH` | `.tts_providers.sqlite3` | Custom path for encrypted TTS provider SQLite DB |
+| — | `LLM_PROVIDER_SECRET_KEY_PATH` | `.llm_provider_secret.key` | Custom path for AES-256-GCM master key file |
+
 
 
 ## ☝ Update

@@ -86,18 +86,34 @@ class WebSocketServer:
 
         # Add global CORS middleware
         system_config = self.config.system_config
-        allowed_origins = (
-            system_config.allowed_origins
+        configured_origins = (
+            list(system_config.allowed_origins)
             if hasattr(system_config, "allowed_origins") and system_config.allowed_origins
             else [
                 "http://localhost:12393",
                 "http://127.0.0.1:12393",
+                "https://localhost:12393",
+                "https://127.0.0.1:12393",
                 "http://localhost:3000",
             ]
+        )
+        env_origins = [
+            o.strip()
+            for o in os.environ.get("OLV_ALLOWED_ORIGINS", "").split(",")
+            if o.strip()
+        ]
+        allowed_origins = list(dict.fromkeys(configured_origins + env_origins))
+        # Allow loopback, private LAN (192.168.x.x, 10.x.x.x, 172.16-31.x.x), and Tailscale (100.64-127.x.x)
+        # over http/https unless wildcard '*' is explicitly configured.
+        lan_origin_regex = (
+            None
+            if "*" in allowed_origins
+            else r"^https?://(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})(:\d+)?$"
         )
         self.app.add_middleware(
             CORSMiddleware,
             allow_origins=allowed_origins,
+            allow_origin_regex=lan_origin_regex,
             allow_credentials="*" not in allowed_origins,
             allow_methods=["*"],
             allow_headers=["*"],

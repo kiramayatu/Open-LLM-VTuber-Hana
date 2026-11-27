@@ -37,10 +37,24 @@ lab.py
 .conda/
 conda/
 
-# API keys, secrets
+# API keys, secrets & local encrypted SQLite stores
 .env
 api_keys.py
 src/open_llm_vtuber/llm/user_credentials.json
+.llm_provider_secret.key
+.llm_providers.sqlite3*
+.tts_providers.sqlite3*
+conf (copy).yaml
+* (copy).*
+certs/
+data/
+
+# Knowledge graph, agent skills & generated artifacts
+graphify-out/
+.agents/
+generated_files/
+.ruff_cache/
+.pytest_cache/
 
 # Database
 memory.db*

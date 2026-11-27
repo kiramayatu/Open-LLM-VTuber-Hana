@@ -28,6 +28,7 @@ async def handle_conversation_trigger(
     received_data_buffers: Dict[str, np.ndarray],
     current_conversation_tasks: Dict[str, Optional[asyncio.Task]],
     broadcast_to_group: Callable,
+    on_history_updated: Optional[Callable] = None,
 ) -> None:
     """Handle triggers that start a conversation"""
     metadata = None
@@ -105,6 +106,7 @@ async def handle_conversation_trigger(
                 images=images,
                 session_emoji=session_emoji,
                 metadata=metadata,
+                on_history_updated=on_history_updated,
             )
         )
 

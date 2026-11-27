@@ -1,0 +1,47 @@
+services:
+  open-llm-vtuber:
+    build:
+      context: .
+      dockerfile: dockerfile
+    container_name: open-llm-vtuber
+    restart: unless-stopped
+    ports:
+      - "${OLV_PORT:-12393}:12393"
+    environment:
+      - OLV_HOST=0.0.0.0
+      - OLV_PORT=12393
+      # Set OLV_HTTPS=true for direct LAN self-signed HTTPS (https://<server-ip>:12393)
+      # Leave false when exposing via Cloudflare Tunnel (Cloudflare provides public SSL & wss://)
+      - OLV_HTTPS=${OLV_HTTPS:-false}
+      # Optional comma-separated extra CORS origins (e.g. https://vtuber.example.com)
+      - OLV_ALLOWED_ORIGINS=${OLV_ALLOWED_ORIGINS:-}
+      # Persist encrypted LLM/TTS SQLite stores and master key inside mounted ./data volume
+      - LLM_PROVIDER_STORE_PATH=/app/data/.llm_providers.sqlite3
+      - TTS_PROVIDER_STORE_PATH=/app/data/.tts_providers.sqlite3
+      - LLM_PROVIDER_SECRET_KEY_PATH=/app/data/.llm_provider_secret.key
+    volumes:
+      - ./conf.yaml:/app/conf.yaml
+      - ./model_dict.json:/app/model_dict.json
+      - ./live2d-models:/app/live2d-models
+      - ./characters:/app/characters
+      - ./avatars:/app/avatars
+      - ./backgrounds:/app/backgrounds
+      - ./chat_history:/app/chat_history
+      - ./generated_files:/app/generated_files
+      - ./logs:/app/logs
+      - ./data:/app/data
+      - ./certs:/app/certs
+
+  # Optional Cloudflare Tunnel sidecar (enable with: docker compose --profile cloudflare up -d)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: open-llm-vtuber-cloudflared
+    restart: unless-stopped
+    profiles:
+      - cloudflare
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - open-llm-vtuber
+

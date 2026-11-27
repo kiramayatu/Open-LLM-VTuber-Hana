@@ -413,6 +413,61 @@ class TestTTSProviderPart1(unittest.TestCase):
             self.assertIn("/tts/providers/voices", bundle_js)
             self.assertIn("LIVE VOICE PREVIEW & SYNTHESIS TEST", bundle_js)
             self.assertIn("Output Master Volume", bundle_js)
+            # Mobile Part 1: Dynamic Origin Auto-Detection (no hardcoded localhost fallbacks)
+            self.assertIn("window.__olvResolveWsUrl()", bundle_js)
+            self.assertIn("window.__olvResolveBaseUrl()", bundle_js)
+            # Mobile Part 2: Responsive Mobile UI (< 768px) & Real-Time History Sync
+            self.assertIn('"data-studio-body":"split"', bundle_js)
+            self.assertIn('"data-studio-nav":"rail"', bundle_js)
+            self.assertIn('"data-studio-content":"pane"', bundle_js)
+            self.assertIn("window.innerWidth>=768", bundle_js)
+            self.assertIn("repeat(auto-fit, minmax(210px, 1fr))", bundle_js)
+            self.assertIn("init-or-resume-history", bundle_js)
+            self.assertIn('case"history-sync":', bundle_js)
+
+        index_html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('name="viewport"', index_html)
+        self.assertIn("window.__olvResolveBaseUrl", index_html)
+        self.assertIn("window.__olvResolveWsUrl", index_html)
+        self.assertIn("@media (max-width: 767px)", index_html)
+
+        avatar_rt = (root / "frontend" / "libs" / "avatar-runtime.js").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("unlockMobileAudio", avatar_rt)
+        self.assertIn("lastPinchDist", avatar_rt)
+
+    def test_part3_docker_https_and_cors_readiness(self):
+        import run_server
+
+        root = Path(__file__).parents[1]
+        # 1. Verify dockerfile runs run_server.py and binds 0.0.0.0
+        dockerfile_text = (root / "dockerfile").read_text(encoding="utf-8")
+        self.assertIn('CMD ["python3", "run_server.py"]', dockerfile_text)
+        self.assertIn("OLV_HOST=0.0.0.0", dockerfile_text)
+
+        # 2. Verify docker-compose.yml exists with persistent volumes & optional cloudflared
+        compose_text = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("open-llm-vtuber:", compose_text)
+        self.assertIn("./conf.yaml:/app/conf.yaml", compose_text)
+        self.assertIn("./data:/app/data", compose_text)
+        self.assertIn("cloudflared:", compose_text)
+
+        # 3. Verify run_server.py CLI flags and self-signed HTTPS certificate generator
+        parsed = run_server.parse_args(
+            ["--host", "0.0.0.0", "--port", "12393", "--https"]
+        )
+        self.assertEqual(parsed.host, "0.0.0.0")
+        self.assertEqual(parsed.port, 12393)
+        self.assertTrue(parsed.https)
+
+        with tempfile.TemporaryDirectory() as td:
+            cert_file, key_file = run_server.ensure_self_signed_cert(td)
+            self.assertTrue(Path(cert_file).exists())
+            self.assertTrue(Path(key_file).exists())
+            self.assertIn(
+                "BEGIN CERTIFICATE", Path(cert_file).read_text(encoding="utf-8")
+            )
 
 
 if __name__ == "__main__":
