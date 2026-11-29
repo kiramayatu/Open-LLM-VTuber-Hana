@@ -214,12 +214,20 @@ class AsyncLLM(StatelessLLMInterface):
             yield "Error calling the chat endpoint: Rate limit exceeded. Please try again later. See the logs for details."
 
         except APIError as e:
-            if "does not support tools" in str(e):
+            err_str = str(e)
+            if "does not support tools" in err_str:
                 self.support_tools = False
                 logger.warning(
                     f"{self.model} does not support tools. Disabling tool support."
                 )
                 yield "__API_NOT_SUPPORT_TOOLS__"
+                return
+            if (
+                "does not support multimodal" in err_str.lower()
+                or "multimodal data provided" in err_str.lower()
+            ):
+                logger.error(f"LLM API multimodal unsupported error: {e}")
+                yield "This model does not support images/vision. Please assign a Vision provider in VTuber Studio Settings -> LLM Providers, or switch to a multimodal model."
                 return
             logger.error(f"LLM API: Error occurred: {e}")
             logger.info(f"Base URL: {self.base_url}")

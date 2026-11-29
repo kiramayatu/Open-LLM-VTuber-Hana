@@ -19,6 +19,7 @@ from .tool_manager import ToolManager
 from ..artifacts.tools import ARTIFACT_TOOL_NAMES, ArtifactToolService
 from ..artifacts.generation import ArtifactGenerationManager, GenerationLimits
 from ..artifacts.generators import generate_docx, generate_xlsx, generate_pdf, generate_pptx, extension_for
+from ..agent.role_router import ROLE_ROUTER_TOOL_NAMES, RoleRouterService
 
 
 class ToolExecutor:
@@ -38,6 +39,7 @@ class ToolExecutor:
         self._allowed_tools = set(allowed_tools or [])
         self._artifact_service = artifact_service
         self._artifact_allowed_tools = set(artifact_allowed_tools or [])
+        self._role_router_service: RoleRouterService | None = None
         self._artifact_generation = ArtifactGenerationManager(
             GenerationLimits(
                 max_concurrent_jobs=artifact_generation_max_concurrent_jobs,
@@ -47,6 +49,10 @@ class ToolExecutor:
         logger.info(
             f"ToolExecutor allowlist contains {len(self._allowed_tools)} tool(s)."
         )
+
+    def set_role_router_service(self, service: RoleRouterService | None) -> None:
+        """Attach or update the specialist role router service (coding / automation)."""
+        self._role_router_service = service
 
     def configure_artifact_generation(self, *, max_concurrent_jobs: int, max_job_seconds: float) -> None:
         """Replace artifact generation limits for an already-created executor."""
@@ -343,6 +349,24 @@ class ToolExecutor:
         Returns:
             tuple: (is_error, text_content, metadata, content_items)
         """
+        if tool_name in ROLE_ROUTER_TOOL_NAMES:
+            metadata: Dict[str, Any] = {}
+            args = tool_input if isinstance(tool_input, dict) else {}
+            if self._role_router_service is None:
+                msg = f"Specialist role tool '{tool_name}' is not configured."
+                return True, msg, metadata, [{"type": "error", "text": msg}]
+            if tool_name == "delegate_coding_task":
+                is_err, text_content = await self._role_router_service.run_coding_task(
+                    task=str(args.get("task") or ""),
+                    context=str(args.get("context") or ""),
+                )
+            else:
+                is_err, text_content = await self._role_router_service.run_automation_task(
+                    instruction=str(args.get("instruction") or ""),
+                    context=str(args.get("context") or ""),
+                )
+            item_type = "error" if is_err else "text"
+            return is_err, text_content, metadata, [{"type": item_type, "text": text_content}]
         logger.info(f"Executing tool: {tool_name} (ID: {tool_id})")
         metadata: Dict[str, Any] = {}
         content_items: List[Dict[str, Any]] = []

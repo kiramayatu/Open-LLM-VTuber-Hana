@@ -26,7 +26,11 @@ from .agent.agent_factory import AgentFactory
 from .translate.translate_factory import TranslateFactory
 
 from .config_manager.llm_provider import LLMProviderStore
-from .config_manager.llm_provider_runtime import resolve_managed_single_llm, managed_store_path
+from .config_manager.llm_provider_runtime import (
+    load_managed_role_llms,
+    managed_store_path,
+    resolve_managed_single_llm,
+)
 from .config_manager.tts_provider import TTSProviderStore
 from .config_manager.tts_provider_runtime import (
     managed_tts_store_path,
@@ -81,12 +85,26 @@ class ServiceContext:
 
         self.send_text: Callable = None
         self.client_uid: str = None
+        self.vision_llm = None
+        self.coding_llm = None
+        self.automation_llm = None
+        self.role_providers: dict[str, dict] = {}
         self._session_contexts: weakref.WeakSet["ServiceContext"] = weakref.WeakSet()
 
     def register_session_context(self, session_ctx: "ServiceContext") -> None:
         """Track a cloned WebSocket session context so runtime provider switches propagate live."""
         if session_ctx is not self:
             self._session_contexts.add(session_ctx)
+            session_ctx.vision_llm = self.vision_llm
+            session_ctx.coding_llm = self.coding_llm
+            session_ctx.automation_llm = self.automation_llm
+            session_ctx.role_providers = dict(self.role_providers)
+            if session_ctx.agent_engine and hasattr(session_ctx.agent_engine, "set_role_llms"):
+                session_ctx.agent_engine.set_role_llms(
+                    vision_llm=self.vision_llm,
+                    coding_llm=self.coding_llm,
+                    automation_llm=self.automation_llm,
+                )
 
     def __str__(self):
         return (
@@ -504,10 +522,62 @@ class ServiceContext:
             # Save the current configuration
             self.character_config.agent_config = agent_config
             self.system_prompt = system_prompt
+            self.init_managed_llm_roles()
 
         except Exception as e:
             logger.error(f"Failed to initialize agent: {e}")
             raise
+
+    def init_managed_llm_roles(self) -> dict[str, dict]:
+        """Load specialist LLM instances (vision, coding, automation) from the managed store."""
+        self.vision_llm = None
+        self.coding_llm = None
+        self.automation_llm = None
+        self.role_providers = {}
+
+        store_path = managed_store_path()
+        if not store_path.exists():
+            return self.role_providers
+
+        provider_store = LLMProviderStore(store_path)
+        try:
+            role_llms, role_meta = load_managed_role_llms(provider_store)
+        finally:
+            provider_store.close()
+
+        self.vision_llm = role_llms.get("vision")
+        self.coding_llm = role_llms.get("coding")
+        self.automation_llm = role_llms.get("automation")
+        self.role_providers = role_meta
+        if self.agent_engine and hasattr(self.agent_engine, "set_role_llms"):
+            self.agent_engine.set_role_llms(
+                vision_llm=self.vision_llm,
+                coding_llm=self.coding_llm,
+                automation_llm=self.automation_llm,
+            )
+        if role_meta:
+            summary = ", ".join(
+                f"{role}={info.get('name')} ({info.get('model')})"
+                for role, info in role_meta.items()
+            )
+            logger.info(f"Initialized managed LLM roles: {summary}")
+        return self.role_providers
+
+    async def refresh_managed_llm_roles(self) -> bool:
+        """Reload specialist role LLMs and propagate them live to all active sessions."""
+        self.init_managed_llm_roles()
+        for session_ctx in list(self._session_contexts):
+            session_ctx.vision_llm = self.vision_llm
+            session_ctx.coding_llm = self.coding_llm
+            session_ctx.automation_llm = self.automation_llm
+            session_ctx.role_providers = dict(self.role_providers)
+            if session_ctx.agent_engine and hasattr(session_ctx.agent_engine, "set_role_llms"):
+                session_ctx.agent_engine.set_role_llms(
+                    vision_llm=self.vision_llm,
+                    coding_llm=self.coding_llm,
+                    automation_llm=self.automation_llm,
+                )
+        return True
 
     async def refresh_managed_llm_provider(self) -> bool:
         """Rebuild the default agent after a managed-provider selection change.
@@ -524,6 +594,10 @@ class ServiceContext:
         )
         for session_ctx in list(self._session_contexts):
             session_ctx.agent_engine = self.agent_engine
+            session_ctx.vision_llm = self.vision_llm
+            session_ctx.coding_llm = self.coding_llm
+            session_ctx.automation_llm = self.automation_llm
+            session_ctx.role_providers = dict(self.role_providers)
         return True
 
     def init_translate(self, translator_config: TranslatorConfig) -> None:

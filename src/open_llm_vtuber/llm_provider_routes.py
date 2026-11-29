@@ -7,6 +7,7 @@ user-facing eye/reveal action.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets as _secrets
@@ -24,6 +25,7 @@ from .config_manager.llm_provider import (
     LLMProviderCreate,
     LLMProviderStore,
     LLMProviderType,
+    LLMRole,
 )
 from .config_manager.llm_provider_connection import (
     LLMConnectionResult,
@@ -32,7 +34,10 @@ from .config_manager.llm_provider_connection import (
     LLMModelInfo,
 )
 from .config_manager.agent import AgentConfig
-from .config_manager.llm_provider_runtime import import_legacy_provider
+from .config_manager.llm_provider_runtime import (
+    build_stateless_llm_from_provider,
+    import_legacy_provider,
+)
 
 
 security = HTTPBearer(auto_error=False)
@@ -281,6 +286,29 @@ def _safe_connection_error(exc: Exception) -> str:
     return "Could not contact the LLM provider"
 
 
+class LLMRoleAssignRequest(BaseModel):
+    """Request body for assigning or clearing a provider (and optional model override) for a role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str | None = Field(default=None, max_length=128)
+    model: str | None = Field(default=None, max_length=512)
+
+    @field_validator("model")
+    @classmethod
+    def normalize_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+_TINY_WHITE_PNG_DATA_URL = (
+    "data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+)
+
+
 async def _refresh_runtime(context) -> bool:
     """Apply the active managed provider to the default runtime when possible."""
     refresh = getattr(context, "refresh_managed_llm_provider", None)
@@ -293,6 +321,118 @@ async def _refresh_runtime(context) -> bool:
         # contain provider configuration or other secret-bearing context.
         logger.error("Managed LLM provider was saved but runtime refresh failed")
         return False
+
+
+async def _refresh_roles(context) -> bool:
+    """Hot-swap specialist role LLMs (vision, coding, automation) without rebuilding main agent."""
+    refresh = getattr(context, "refresh_managed_llm_roles", None)
+    if not callable(refresh):
+        return False
+    try:
+        return bool(await refresh())
+    except Exception:
+        logger.error("Managed LLM role assignment was saved but role refresh failed")
+        return False
+
+
+async def _probe_vision_capability(provider: LLMProvider) -> dict[str, Any]:
+    """Send a tiny 1x1 PNG multimodal request to verify the model accepts image inputs."""
+    if not provider.model:
+        return {
+            "ok": False,
+            "vision_supported": False,
+            "provider_id": provider.provider_id,
+            "provider_name": provider.name,
+            "model": provider.model,
+            "message": "Select a model before testing vision capability.",
+        }
+    try:
+        llm = build_stateless_llm_from_provider(provider, preload_ollama=False)
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Reply with OK."},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": _TINY_WHITE_PNG_DATA_URL, "detail": "low"},
+                    },
+                ],
+            }
+        ]
+
+        async def _consume() -> tuple[str, str | None]:
+            chunks: list[str] = []
+            error_msg: str | None = None
+            async for chunk in llm.chat_completion(messages, system="Reply briefly."):
+                if isinstance(chunk, dict):
+                    ev_type = chunk.get("type")
+                    if ev_type == "error":
+                        error_msg = str(chunk.get("message") or "Vision provider returned an error")
+                        break
+                    if ev_type == "text_delta":
+                        text = chunk.get("text", "")
+                        if text:
+                            chunks.append(text)
+                elif isinstance(chunk, str):
+                    chunks.append(chunk)
+                if sum(len(c) for c in chunks) >= 120:
+                    break
+            return "".join(chunks).strip(), error_msg
+
+        reply, stream_error = await asyncio.wait_for(_consume(), timeout=20.0)
+        if stream_error:
+            return {
+                "ok": False,
+                "vision_supported": False,
+                "provider_id": provider.provider_id,
+                "provider_name": provider.name,
+                "model": provider.model,
+                "message": "Vision capability probe returned an error from this provider/model.",
+            }
+        lowered = reply.lower()
+        if (
+            not reply
+            or "error calling the chat endpoint" in lowered
+            or "does not support multimodal" in lowered
+            or "multimodal data provided" in lowered
+            or "does not support images/vision" in lowered
+            or "invalid_request_error" in lowered
+        ):
+            return {
+                "ok": False,
+                "vision_supported": False,
+                "provider_id": provider.provider_id,
+                "provider_name": provider.name,
+                "model": provider.model,
+                "message": "This model rejected image input (text-only model). Choose a vision/multimodal model such as qwen2.5vl, gemma3, gemini-2.0-flash, claude-3-5-sonnet, or gpt-4o-mini.",
+            }
+        return {
+            "ok": True,
+            "vision_supported": True,
+            "provider_id": provider.provider_id,
+            "provider_name": provider.name,
+            "model": provider.model,
+            "message": f"Vision supported by {provider.model}.",
+        }
+    except asyncio.TimeoutError:
+        return {
+            "ok": False,
+            "vision_supported": False,
+            "provider_id": provider.provider_id,
+            "provider_name": provider.name,
+            "model": provider.model,
+            "message": "Vision capability test timed out after 20 seconds.",
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "vision_supported": False,
+            "provider_id": provider.provider_id,
+            "provider_name": provider.name,
+            "model": provider.model,
+            "message": "Vision capability probe failed for this provider/model.",
+        }
 
 
 def init_llm_provider_routes(default_context_cache) -> APIRouter:
@@ -315,6 +455,8 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
             return {
                 "providers": [_public_provider(item) for item in providers],
                 "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
+                "role_configs": store.get_role_configs(),
             }
 
     @router.post("", dependencies=[Depends(verify_api_key)])
@@ -335,7 +477,12 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
     async def update_provider(provider_id: str, request: Request) -> dict[str, Any]:
         payload = await _validated_body(request, LLMProviderUpdate)
         with open_store() as store:
-            was_active = store.get_active_id() == provider_id
+            before_roles = store.get_role_assignments()
+            was_active = before_roles.get("main") == provider_id
+            was_specialist = any(
+                before_roles.get(r) == provider_id
+                for r in ("vision", "coding", "automation")
+            )
             try:
                 changes = payload.model_dump(exclude_unset=True)
                 provider = store.update(provider_id, changes)
@@ -343,10 +490,15 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
                 raise HTTPException(status_code=404, detail="LLM provider not found") from exc
             except (ValueError, ValidationError) as exc:
                 raise HTTPException(status_code=422, detail="Invalid LLM provider configuration") from exc
-            runtime_applied = await _refresh_runtime(default_context_cache) if was_active else False
+            runtime_applied = False
+            if was_active:
+                runtime_applied = await _refresh_runtime(default_context_cache)
+            elif was_specialist:
+                runtime_applied = await _refresh_roles(default_context_cache)
             return {
                 "provider": _public_provider(provider),
                 "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": was_active,
             }
@@ -354,14 +506,24 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
     @router.delete("/{provider_id}", dependencies=[Depends(verify_api_key)])
     async def delete_provider(provider_id: str) -> dict[str, Any]:
         with open_store() as store:
-            was_active = store.get_active_id() == provider_id
+            before_roles = store.get_role_assignments()
+            was_active = before_roles.get("main") == provider_id
+            was_specialist = any(
+                before_roles.get(r) == provider_id
+                for r in ("vision", "coding", "automation")
+            )
             if not store.delete(provider_id):
                 raise HTTPException(status_code=404, detail="LLM provider not found")
-            runtime_applied = await _refresh_runtime(default_context_cache) if was_active else False
+            runtime_applied = False
+            if was_active:
+                runtime_applied = await _refresh_runtime(default_context_cache)
+            elif was_specialist:
+                runtime_applied = await _refresh_roles(default_context_cache)
             return {
                 "success": True,
                 "provider_id": provider_id,
                 "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": was_active,
             }
@@ -379,6 +541,7 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
             return {
                 "provider": _public_provider(provider),
                 "active_provider_id": provider.provider_id,
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": True,
             }
@@ -390,9 +553,109 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
             runtime_applied = await _refresh_runtime(default_context_cache)
             return {
                 "active_provider_id": None,
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": True,
             }
+
+    @router.put("/roles/{role}", dependencies=[Depends(verify_api_key)])
+    async def assign_role_provider(role: str, request: Request) -> dict[str, Any]:
+        try:
+            resolved_role = LLMRole(role.strip().lower())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid role. Expected one of: main, vision, coding, automation",
+            ) from exc
+
+        payload = await _validated_body(request, LLMRoleAssignRequest)
+        with open_store() as store:
+            try:
+                provider = store.set_role_provider(
+                    resolved_role,
+                    payload.provider_id,
+                    model=payload.model,
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="LLM provider not found") from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+            if resolved_role is LLMRole.MAIN:
+                runtime_applied = await _refresh_runtime(default_context_cache)
+            else:
+                runtime_applied = await _refresh_roles(default_context_cache)
+
+            return {
+                "role": resolved_role.value,
+                "provider": _public_provider(provider) if provider else None,
+                "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
+                "role_configs": store.get_role_configs(),
+                "runtime_applied": runtime_applied,
+            }
+
+    @router.post("/roles/{role}/test", dependencies=[Depends(verify_api_key)])
+    async def test_role_provider(role: str, request: Request) -> Response:
+        try:
+            resolved_role = LLMRole(role.strip().lower())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid role. Expected one of: main, vision, coding, automation",
+            ) from exc
+
+        raw_body = await request.body()
+        requested_provider_id: str | None = None
+        requested_model: str | None = None
+        if raw_body.strip():
+            payload = await _validated_body(request, LLMRoleAssignRequest)
+            requested_provider_id = payload.provider_id
+            requested_model = payload.model
+
+        with open_store() as store:
+            target_id = requested_provider_id or store.get_role_provider_id(resolved_role)
+            if not target_id:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"No LLM provider is assigned to role '{resolved_role.value}'",
+                )
+            try:
+                provider = store.require(target_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="LLM provider not found") from exc
+            effective_model = requested_model or store.get_role_model_override(resolved_role)
+            if effective_model and effective_model != provider.model:
+                provider = provider.model_copy(update={"model": effective_model})
+
+        if resolved_role is LLMRole.VISION:
+            body = await _probe_vision_capability(provider)
+            return Response(
+                content=json.dumps(body, ensure_ascii=False),
+                media_type="application/json",
+                status_code=200 if body.get("ok") else 502,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        try:
+            result = await LLMProviderConnectionManager().test_connection(provider)
+            body = result.__dict__
+            ok = result.ok
+        except Exception:
+            body = {
+                "ok": False,
+                "provider_id": provider.provider_id,
+                "provider_name": provider.name,
+                "provider_type": provider.provider_type.value,
+                "message": "Could not contact the LLM provider",
+            }
+            ok = False
+        return Response(
+            content=json.dumps(body, ensure_ascii=False),
+            media_type="application/json",
+            status_code=200 if ok else 502,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.post("/test", dependencies=[Depends(verify_api_key)])
     async def test_unsaved_or_draft_provider(request: Request) -> Response:
@@ -561,6 +824,7 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
             return {
                 "provider": _public_provider(provider),
                 "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": payload.activate,
             }
@@ -593,6 +857,7 @@ def init_llm_provider_routes(default_context_cache) -> APIRouter:
             return {
                 "provider": _public_provider(provider),
                 "active_provider_id": store.get_active_id(),
+                "role_assignments": store.get_role_assignments(),
                 "runtime_applied": runtime_applied,
                 "requires_reconnect": payload.activate,
             }

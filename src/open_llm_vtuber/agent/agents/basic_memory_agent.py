@@ -14,6 +14,13 @@ from ..output_types import SentenceOutput, DisplayText
 from ..stateless_llm.stateless_llm_interface import StatelessLLMInterface
 from ..stateless_llm.claude_llm import AsyncLLM as ClaudeAsyncLLM
 from ..stateless_llm.openai_compatible_llm import AsyncLLM as OpenAICompatibleAsyncLLM
+from ..vision_sidecar import analyze_images_with_vision_llm
+from ..role_router import (
+    ROLE_ROUTER_TOOL_NAMES,
+    RoleRouterService,
+    get_role_tools_claude,
+    get_role_tools_openai,
+)
 from ...chat_history_manager import get_history
 from ..transformers import (
     sentence_divider,
@@ -22,7 +29,7 @@ from ..transformers import (
     display_processor,
 )
 from ...config_manager import TTSPreprocessorConfig
-from ..input_types import BatchInput, TextSource
+from ..input_types import BatchInput, TextData, TextSource
 from prompts import prompt_loader
 from ...mcpp.tool_manager import ToolManager
 from ...mcpp.json_detector import StreamJSONDetector
@@ -71,6 +78,9 @@ class BasicMemoryAgent(AgentInterface):
         self._tool_prompts = tool_prompts or {}
         self._interrupt_handled = False
         self.prompt_mode_flag = False
+        self._vision_llm: Optional[StatelessLLMInterface] = None
+        self._coding_llm: Optional[StatelessLLMInterface] = None
+        self._automation_llm: Optional[StatelessLLMInterface] = None
 
         self._tool_manager = tool_manager
         self._tool_executor = tool_executor
@@ -623,6 +633,49 @@ class BasicMemoryAgent(AgentInterface):
                     self._add_message(current_turn_text, "assistant")
                 return
 
+    def set_role_llms(
+        self,
+        *,
+        vision_llm: Optional[StatelessLLMInterface] = None,
+        coding_llm: Optional[StatelessLLMInterface] = None,
+        automation_llm: Optional[StatelessLLMInterface] = None,
+    ) -> None:
+        """Attach or update specialist sidecar LLM instances for multi-LLM routing."""
+        self._vision_llm = vision_llm
+        self._coding_llm = coding_llm
+        self._automation_llm = automation_llm
+
+        has_coding = coding_llm is not None
+        has_automation = automation_llm is not None
+        self._role_router_service = (
+            RoleRouterService(coding_llm=coding_llm, automation_llm=automation_llm)
+            if (has_coding or has_automation)
+            else None
+        )
+
+        if self._role_router_service is not None and self._tool_executor is None:
+            self._tool_executor = ToolExecutor(
+                mcp_client=None,
+                tool_manager=self._tool_manager,
+                allowed_tools=[],
+            )
+        if self._tool_executor is not None and hasattr(
+            self._tool_executor, "set_role_router_service"
+        ):
+            self._tool_executor.set_role_router_service(self._role_router_service)
+
+        # Rebuild role-router tools cleanly without duplicating on hot-swaps
+        self._formatted_tools_openai = [
+            t
+            for t in self._formatted_tools_openai
+            if t.get("function", {}).get("name") not in ROLE_ROUTER_TOOL_NAMES
+        ] + get_role_tools_openai(has_coding=has_coding, has_automation=has_automation)
+        self._formatted_tools_claude = [
+            t
+            for t in self._formatted_tools_claude
+            if t.get("name") not in ROLE_ROUTER_TOOL_NAMES
+        ] + get_role_tools_claude(has_coding=has_coding, has_automation=has_automation)
+
     def _chat_function_factory(
         self,
     ) -> Callable[[BatchInput], AsyncIterator[Union[SentenceOutput, Dict[str, Any]]]]:
@@ -643,12 +696,57 @@ class BasicMemoryAgent(AgentInterface):
             self.reset_interrupt()
             self.prompt_mode_flag = False
 
-            messages = self._to_messages(input_data)
+            effective_input = input_data
+            if input_data.images and self._vision_llm is not None:
+                user_text = self._to_text_prompt(
+                    BatchInput(texts=list(input_data.texts), images=None)
+                )
+                vision_res = await analyze_images_with_vision_llm(
+                    input_data.images,
+                    user_text,
+                    self._vision_llm,
+                )
+                extra_texts = list(input_data.texts)
+                if vision_res.ok and vision_res.observation:
+                    extra_texts.append(
+                        TextData(
+                            source=TextSource.INPUT,
+                            content=(
+                                "[Visual Observation from user's screen/camera — "
+                                "use this directly to answer the user naturally in character]:\n"
+                                f"{vision_res.observation}"
+                            ),
+                        )
+                    )
+                else:
+                    extra_texts.append(
+                        TextData(
+                            source=TextSource.INPUT,
+                            content=(
+                                "[System Note: The user shared an image/screen, but the "
+                                f"Vision sidecar could not analyze it ({vision_res.error}). "
+                                "Let the user know briefly in character.]"
+                            ),
+                        )
+                    )
+                effective_input = BatchInput(
+                    texts=extra_texts,
+                    images=None,
+                    files=input_data.files,
+                    metadata=input_data.metadata,
+                )
+
+            messages = self._to_messages(effective_input)
             tools = None
             tool_mode = None
             llm_supports_native_tools = False
 
-            if (self._use_mcpp and self._tool_manager) or self._artifact_generation_enabled:
+            if (
+                (self._use_mcpp and self._tool_manager)
+                or self._artifact_generation_enabled
+                or self._coding_llm is not None
+                or self._automation_llm is not None
+            ):
                 tools = None
                 if isinstance(self._llm, ClaudeAsyncLLM):
                     tool_mode = "Claude"

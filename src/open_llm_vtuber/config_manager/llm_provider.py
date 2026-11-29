@@ -65,6 +65,30 @@ class LLMProviderType(str, Enum):
     CUSTOM = "custom"
 
 
+class LLMRole(str, Enum):
+    """Functional roles that can each be backed by a local or cloud LLM provider."""
+
+    MAIN = "main"
+    VISION = "vision"
+    CODING = "coding"
+    AUTOMATION = "automation"
+
+
+_ROLE_STATE_KEYS: dict[LLMRole, str] = {
+    LLMRole.MAIN: "active_provider_id",
+    LLMRole.VISION: "role:vision",
+    LLMRole.CODING: "role:coding",
+    LLMRole.AUTOMATION: "role:automation",
+}
+
+_ROLE_MODEL_STATE_KEYS: dict[LLMRole, str] = {
+    LLMRole.MAIN: "role_model:main",
+    LLMRole.VISION: "role_model:vision",
+    LLMRole.CODING: "role_model:coding",
+    LLMRole.AUTOMATION: "role_model:automation",
+}
+
+
 class LLMProvider(BaseModel):
     """User-managed LLM connection configuration.
 
@@ -453,27 +477,21 @@ class LLMProviderStore:
                         updated.provider_id,
                     ),
                 )
+                if not updated.enabled:
+                    self._conn.execute(
+                        "DELETE FROM llm_provider_state WHERE value = ?",
+                        (updated.provider_id,),
+                    )
             self._harden_file_permissions()
             return updated
 
     def get_active_id(self) -> str | None:
         """Return the explicitly selected active provider ID, if any."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT value FROM llm_provider_state WHERE key = ?",
-                ("active_provider_id",),
-            ).fetchone()
-        return str(row["value"]) if row and row["value"] else None
+        return self.get_role_provider_id(LLMRole.MAIN)
 
     def get_active(self) -> LLMProvider | None:
         """Return the explicitly selected active provider, if it still exists."""
-        provider_id = self.get_active_id()
-        if not provider_id:
-            return None
-        provider = self.get(provider_id)
-        if provider is None or not provider.enabled:
-            return None
-        return provider
+        return self.get_provider_for_role(LLMRole.MAIN)
 
     def set_active(self, provider_id: str | None) -> LLMProvider | None:
         """Select exactly one provider for managed single-LLM runtime use.
@@ -481,12 +499,91 @@ class LLMProviderStore:
         ``None`` clears the managed selection and returns ``None``. The existing
         YAML configuration remains the runtime fallback when no provider is active.
         """
+        return self.set_role_provider(LLMRole.MAIN, provider_id)
+
+    def get_role_provider_id(self, role: LLMRole | str) -> str | None:
+        """Return the assigned provider ID for a specific functional role."""
+        resolved_role = LLMRole(role)
+        state_key = _ROLE_STATE_KEYS[resolved_role]
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM llm_provider_state WHERE key = ?",
+                (state_key,),
+            ).fetchone()
+        return str(row["value"]) if row and row["value"] else None
+
+    def get_role_model_override(self, role: LLMRole | str) -> str | None:
+        """Return an optional per-role model override without mutating the saved provider."""
+        resolved_role = LLMRole(role)
+        model_key = _ROLE_MODEL_STATE_KEYS[resolved_role]
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM llm_provider_state WHERE key = ?",
+                (model_key,),
+            ).fetchone()
+        val = str(row["value"]).strip() if row and row["value"] else ""
+        return val or None
+
+    def get_provider_for_role(self, role: LLMRole | str) -> LLMProvider | None:
+        """Return the enabled provider assigned to a functional role, with any role model override applied."""
+        provider_id = self.get_role_provider_id(role)
+        if not provider_id:
+            return None
+        provider = self.get(provider_id)
+        if provider is None or not provider.enabled:
+            return None
+        model_override = self.get_role_model_override(role)
+        if model_override and model_override != provider.model:
+            return provider.model_copy(update={"model": model_override})
+        return provider
+
+    def get_role_assignments(self) -> dict[str, str | None]:
+        """Return a mapping of all functional role names to their assigned provider IDs."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, value FROM llm_provider_state"
+            ).fetchall()
+        state = {str(r["key"]): str(r["value"]) for r in rows if r["value"]}
+        return {
+            role.value: state.get(state_key)
+            for role, state_key in _ROLE_STATE_KEYS.items()
+        }
+
+    def get_role_configs(self) -> dict[str, dict[str, str | None]]:
+        """Return full per-role configuration (provider_id + optional model override)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, value FROM llm_provider_state"
+            ).fetchall()
+        state = {str(r["key"]): str(r["value"]) for r in rows if r["value"]}
+        result: dict[str, dict[str, str | None]] = {}
+        for role, state_key in _ROLE_STATE_KEYS.items():
+            pid = state.get(state_key)
+            mkey = _ROLE_MODEL_STATE_KEYS[role]
+            result[role.value] = {
+                "provider_id": pid,
+                "model": state.get(mkey) if pid else None,
+            }
+        return result
+
+    def set_role_provider(
+        self,
+        role: LLMRole | str,
+        provider_id: str | None,
+        *,
+        model: str | None = None,
+    ) -> LLMProvider | None:
+        """Assign or clear a saved provider (and optional per-role model override) for a role."""
+        resolved_role = LLMRole(role)
+        state_key = _ROLE_STATE_KEYS[resolved_role]
+        model_key = _ROLE_MODEL_STATE_KEYS[resolved_role]
+        clean_model = model.strip() if isinstance(model, str) and model.strip() else None
         with self._lock:
             if provider_id is None:
                 with self._conn:
                     self._conn.execute(
-                        "DELETE FROM llm_provider_state WHERE key = ?",
-                        ("active_provider_id",),
+                        "DELETE FROM llm_provider_state WHERE key IN (?, ?)",
+                        (state_key, model_key),
                     )
                 self._harden_file_permissions()
                 return None
@@ -498,9 +595,22 @@ class LLMProviderStore:
                 self._conn.execute(
                     "INSERT INTO llm_provider_state(key, value) VALUES(?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    ("active_provider_id", provider.provider_id),
+                    (state_key, provider.provider_id),
                 )
+                if clean_model:
+                    self._conn.execute(
+                        "INSERT INTO llm_provider_state(key, value) VALUES(?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (model_key, clean_model),
+                    )
+                else:
+                    self._conn.execute(
+                        "DELETE FROM llm_provider_state WHERE key = ?",
+                        (model_key,),
+                    )
             self._harden_file_permissions()
+            if clean_model and clean_model != provider.model:
+                return provider.model_copy(update={"model": clean_model})
             return provider
 
     def delete(self, provider_id: str) -> bool:
@@ -512,8 +622,8 @@ class LLMProviderStore:
                 )
                 if cursor.rowcount > 0:
                     self._conn.execute(
-                        "DELETE FROM llm_provider_state WHERE key = ? AND value = ?",
-                        ("active_provider_id", provider_id),
+                        "DELETE FROM llm_provider_state WHERE value = ?",
+                        (provider_id,),
                     )
             self._harden_file_permissions()
             return cursor.rowcount > 0

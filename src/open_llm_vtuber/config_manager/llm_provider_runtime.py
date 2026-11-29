@@ -19,6 +19,7 @@ from .llm_provider import (
     LLMProviderCreate,
     LLMProviderStore,
     LLMProviderType,
+    LLMRole,
 )
 
 _RUNTIME_PROVIDER_BY_TYPE: dict[LLMProviderType, str] = {
@@ -149,6 +150,60 @@ def resolve_managed_single_llm(
     agent_settings["basic_memory_agent"] = basic
     llm_configs[runtime_provider] = runtime_config
     return agent_settings, llm_configs, active.provider_id
+
+
+def build_stateless_llm_from_provider(
+    provider: LLMProvider,
+    *,
+    system_prompt: str | None = None,
+    preload_ollama: bool = False,
+):
+    """Instantiate a StatelessLLMInterface from any saved managed LLMProvider.
+
+    For sidecar roles (Vision, Coding, Automation), ``preload_ollama=False`` avoids
+    eagerly loading secondary Ollama models into VRAM on server startup by using
+    the lazy OpenAI-compatible Ollama ``/v1`` client.
+    """
+    from ..agent.stateless_llm_factory import LLMFactory
+
+    runtime_provider, runtime_config = provider_to_legacy_config(provider)
+    factory_key = runtime_provider
+    if runtime_provider == "ollama_llm" and not preload_ollama:
+        factory_key = "openai_compatible_llm"
+    if system_prompt is not None:
+        runtime_config["system_prompt"] = system_prompt
+    return LLMFactory.create_llm(factory_key, **runtime_config)
+
+
+def load_managed_role_llms(
+    store: LLMProviderStore,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Build live StatelessLLMInterface instances for all non-main specialist roles.
+
+    Returns ``(role_llms, role_metadata)`` where ``role_llms`` maps role names
+    (``vision``, ``coding``, ``automation``) to instantiated LLM clients (or ``None``),
+    and ``role_metadata`` holds safe public summaries for logging/HUD display.
+    """
+    role_llms: dict[str, Any] = {}
+    role_meta: dict[str, dict[str, Any]] = {}
+    for role in (LLMRole.VISION, LLMRole.CODING, LLMRole.AUTOMATION):
+        provider = store.get_provider_for_role(role)
+        if provider is None or not provider.model:
+            role_llms[role.value] = None
+            continue
+        try:
+            role_llms[role.value] = build_stateless_llm_from_provider(
+                provider, preload_ollama=False
+            )
+            role_meta[role.value] = {
+                "provider_id": provider.provider_id,
+                "name": provider.name,
+                "provider_type": provider.provider_type.value,
+                "model": provider.model,
+            }
+        except Exception:
+            role_llms[role.value] = None
+    return role_llms, role_meta
 
 
 def provider_from_legacy_config(
