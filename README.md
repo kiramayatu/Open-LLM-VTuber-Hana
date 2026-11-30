@@ -1,4 +1,4 @@
-# Open-LLM-VTuber-Hana
+# Open-Anime-Assistant
 
 A self-hosted, voice-interactive **AI VTuber Companion & Productivity Studio** for desktop and mobile web. Built on top of the real-time voice/Live2D streaming core of [Open-LLM-VTuber](https://github.com/t41372/Open-LLM-VTuber), this project expands it into a full multi-LLM assistant with document OCR, in-place manga/manhwa translation, persistent workspaces, assistant skills, and encrypted provider management.
 
