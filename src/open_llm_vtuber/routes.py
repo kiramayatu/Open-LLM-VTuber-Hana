@@ -8,7 +8,7 @@ from uuid import uuid4
 from pathlib import Path
 import numpy as np
 from datetime import datetime
-from fastapi import APIRouter, WebSocket, UploadFile, File, Response, Depends, HTTPException, status, Query
+from fastapi import APIRouter, WebSocket, UploadFile, File, Form, Request, Response, Depends, HTTPException, status, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.responses import JSONResponse, FileResponse
 from starlette.websockets import WebSocketDisconnect
@@ -18,7 +18,21 @@ from .service_context import ServiceContext
 from .websocket_handler import WebSocketHandler
 from .proxy_handler import ProxyHandler
 from .artifacts.manager import ArtifactManager
+from .artifacts.types import ArtifactType
 from .artifacts.workspace import WorkspaceManager
+from .artifacts.skills import AssistantKnowledgeStore
+from .agent.document_ocr import (
+    ALLOWED_IMAGE_EXTENSIONS,
+    MAX_DOCUMENT_UPLOAD_BYTES,
+    build_translated_zip_bundle,
+    extract_document,
+    is_supported_extension,
+    optimize_image_to_webp,
+    refine_boxes_with_manga_ocr,
+    render_translated_manga_image,
+    should_bundle_as_zip,
+    translate_ocr_boxes_with_llm,
+)
 
 security = HTTPBearer(auto_error=False)
 
@@ -308,19 +322,60 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
         """List regular files and managed artifacts belonging to one workspace."""
         workspace_manager, artifact_manager = _artifact_managers()
         try:
-            workspace = workspace_manager.require(workspace_id)
+            if workspace_id == "default":
+                existing = workspace_manager.list()
+                if not existing:
+                    return {
+                        "workspace": {
+                            "workspace_id": "default",
+                            "name": "default",
+                            "created_at": None,
+                            "updated_at": None,
+                            "size": 0,
+                            "file_count": 0,
+                        },
+                        "files": [],
+                    }
+                workspace = existing[0]
+                workspace_id = workspace.workspace_id
+            else:
+                workspace = workspace_manager.require(workspace_id)
             artifacts = {a.path: a for a in artifact_manager.list(workspace_id=workspace_id) if a.path}
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                indexed = {
+                    rec["artifact_id"]: rec
+                    for rec in kstore.list_indexed_documents(workspace_id=workspace_id)
+                }
+                skill_artifact_ids = {
+                    s.source_artifact_id
+                    for s in kstore.list_skills()
+                    if s.source_artifact_id and s.enabled
+                }
             files = []
             for rel in workspace_manager.list_files(workspace_id):
                 artifact = artifacts.get(rel)
+                aid = artifact.artifact_id if artifact else None
+                idx_meta = indexed.get(aid) if aid else None
+                fname = artifact.name if artifact else Path(rel).name
+                fsize = Path(workspace.root_path, rel).stat().st_size
                 files.append({
-                    "artifact_id": artifact.artifact_id if artifact else None,
-                    "name": artifact.name if artifact else Path(rel).name,
+                    "artifact_id": aid,
+                    "workspace_id": workspace.workspace_id,
+                    "name": fname,
+                    "filename": fname,
                     "path": rel,
                     "mime_type": artifact.mime_type if artifact else None,
-                    "size": Path(workspace.root_path, rel).stat().st_size,
+                    "size": fsize,
+                    "size_bytes": fsize,
                     "created_at": artifact.created_at if artifact else None,
                     "updated_at": artifact.updated_at if artifact else None,
+                    "kind": idx_meta["kind"] if idx_meta else (artifact.artifact_type.value if artifact else None),
+                    "ocr_used": idx_meta["ocr_used"] if idx_meta else False,
+                    "page_count": idx_meta["page_count"] if idx_meta else 1,
+                    "char_count": idx_meta["char_count"] if idx_meta else 0,
+                    "is_long_strip": idx_meta["is_long_strip"] if idx_meta else False,
+                    "is_skill": bool(aid and aid in skill_artifact_ids),
+                    "source": (artifact.metadata or {}).get("source", "ai") if artifact else "ai",
                 })
             files.sort(
                 key=lambda f: str(f.get("created_at") or f.get("updated_at") or ""),
@@ -339,6 +394,8 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
                 },
                 "files": files,
             }
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Workspace not found")
         finally:
             artifact_manager.close()
             workspace_manager.close()
@@ -368,6 +425,8 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
                 staged_path.unlink(missing_ok=True)
             finally:
                 staged_path = None
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                kstore.delete_document_index(artifact_id)
             return {"success": True, "artifact_id": artifact_id}
         except KeyError:
             raise HTTPException(status_code=404, detail="Artifact not found")
@@ -412,6 +471,8 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
             except OSError:
                 logger.warning(f"Deferred cleanup needed for deleted workspace temp directory: {staged_root}")
             staged_root = None
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                kstore.delete_workspace_index(workspace_id)
             return {"success": True, "workspace_id": workspace_id}
         except KeyError:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -477,6 +538,555 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
                 filename=f"{workspace_id}.zip",
                 background=BackgroundTask(_cleanup_temp_file, temp_name),
             )
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    async def _read_json_object(request: Request, *, allow_empty: bool = False) -> dict:
+        raw = await request.body()
+        if not raw.strip():
+            if allow_empty:
+                return {}
+            raise HTTPException(status_code=422, detail="JSON request body is required")
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON request body") from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=422, detail="JSON body must be an object")
+        return parsed
+
+    def _sanitize_upload_filename(raw_filename: str | None) -> str:
+        import re as _re
+
+        normalized = str(raw_filename or "upload.bin").replace("\\", "/").split("/")[-1]
+        normalized = normalized.replace("\x00", "").strip().lstrip(".")
+        stem = _re.sub(r"[^A-Za-z0-9._-]+", "_", Path(normalized).stem)
+        stem = _re.sub(r"_+", "_", stem).strip("._")
+        ext = Path(normalized).suffix.lower()
+        if not stem:
+            stem = f"file_{uuid4().hex[:8]}"
+        return f"{stem[:100]}{ext}"
+
+    @router.post("/workspaces", dependencies=[Depends(verify_api_key)])
+    async def create_artifact_workspace(request: Request):
+        """Create a new named workspace."""
+        body = await _read_json_object(request)
+        name = str(body.get("name") or "").strip()[:80]
+        if not name:
+            raise HTTPException(status_code=422, detail="Workspace name is required")
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            ws = workspace_manager.create(name=name)
+            return {
+                "workspace": {
+                    "workspace_id": ws.workspace_id,
+                    "name": ws.name,
+                    "created_at": ws.created_at,
+                    "updated_at": ws.updated_at,
+                    "size": 0,
+                    "file_count": 0,
+                    "artifacts": 0,
+                }
+            }
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.get("/workspaces/search", dependencies=[Depends(verify_api_key)])
+    async def search_workspace_documents(
+        q: str = Query(default="", max_length=200),
+        workspace_id: str | None = Query(default=None),
+    ):
+        """Search uploaded workspace documents by filename and compressed OCR/extracted text."""
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                if not q.strip():
+                    hits = kstore.list_indexed_documents(workspace_id=workspace_id)[:30]
+                else:
+                    hits = kstore.search_documents(q, workspace_id=workspace_id, limit=30)
+            return {"query": q, "results": hits}
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.post("/workspaces/{workspace_id}/upload", dependencies=[Depends(verify_api_key)])
+    async def upload_workspace_files(
+        workspace_id: str,
+        files: list[UploadFile] = File(...),
+        ocr_mode: str = Form("auto"),
+        compress_images: bool = Form(True),
+    ):
+        """Upload one or more work docs/images, compress images to WebP, and run Document/OCR extraction."""
+        import mimetypes
+
+        if len(files) > 25:
+            raise HTTPException(
+                status_code=413,
+                detail="Too many files in a single upload (maximum 25 files per batch)",
+            )
+        if ocr_mode not in {"auto", "ocr_only", "manga"}:
+            ocr_mode = "auto"
+
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            if workspace_id == "default":
+                existing = workspace_manager.list()
+                ws = existing[0] if existing else workspace_manager.create(name="Documents & Manga")
+            else:
+                ws = workspace_manager.require(workspace_id)
+
+            uploaded_items = []
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                for up in files:
+                    raw_name = _sanitize_upload_filename(up.filename)
+                    if not is_supported_extension(raw_name):
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Unsupported file type: {raw_name}",
+                        )
+                    chunks: list[bytes] = []
+                    total_bytes = 0
+                    while True:
+                        chunk = await up.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > MAX_DOCUMENT_UPLOAD_BYTES:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"File '{raw_name}' exceeds {MAX_DOCUMENT_UPLOAD_BYTES // (1024 * 1024)} MiB limit",
+                            )
+                        chunks.append(chunk)
+                    raw_bytes = b"".join(chunks)
+
+                    # Extract text / OCR boxes from original quality bytes first
+                    extraction = await extract_document(raw_bytes, raw_name, ocr_mode=ocr_mode)
+                    if not extraction.ok:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=extraction.error or f"Could not process {raw_name}",
+                        )
+
+                    # Compress uploaded images to WebP to save disk space (~60-80% smaller)
+                    ext = Path(raw_name).suffix.lower()
+                    store_name = raw_name
+                    store_bytes = raw_bytes
+                    mime_type = up.content_type or mimetypes.guess_type(raw_name)[0] or "application/octet-stream"
+                    if compress_images and ext in ALLOWED_IMAGE_EXTENSIONS and ext != ".webp":
+                        try:
+                            store_bytes, _, _ = await asyncio.to_thread(
+                                optimize_image_to_webp, raw_bytes, quality=85
+                            )
+                            store_name = f"{Path(raw_name).stem}.webp"
+                            mime_type = "image/webp"
+                        except Exception:
+                            store_bytes = raw_bytes
+                            store_name = raw_name
+
+                    # Ensure unique filename inside workspace
+                    candidate_name = store_name
+                    existing_files = set(workspace_manager.list_files(ws.workspace_id))
+                    suffix_idx = 1
+                    while candidate_name in existing_files:
+                        stem = Path(store_name).stem
+                        suf = Path(store_name).suffix
+                        candidate_name = f"{stem}_{suffix_idx}{suf}"
+                        suffix_idx += 1
+
+                    workspace_manager.write_bytes(ws.workspace_id, candidate_name, store_bytes)
+                    art = artifact_manager.create(
+                        name=candidate_name,
+                        artifact_type=ArtifactType.IMAGE if extraction.kind == "image" else ArtifactType.DOCUMENT,
+                        mime_type=mime_type,
+                        workspace_id=ws.workspace_id,
+                        path=candidate_name,
+                        size=len(store_bytes),
+                        metadata={
+                            "source": "upload",
+                            "kind": extraction.kind,
+                            "ocr_used": extraction.ocr_used,
+                            "page_count": extraction.page_count,
+                        },
+                    )
+                    kstore.upsert_document_index(
+                        artifact_id=art.artifact_id,
+                        workspace_id=ws.workspace_id,
+                        filename=candidate_name,
+                        kind=extraction.kind,
+                        text=extraction.text,
+                        page_count=extraction.page_count,
+                        ocr_used=extraction.ocr_used,
+                        boxes=extraction.boxes,
+                        image_width=extraction.image_width,
+                        image_height=extraction.image_height,
+                        is_long_strip=extraction.is_long_strip,
+                    )
+                    uploaded_items.append(
+                        {
+                            "artifact_id": art.artifact_id,
+                            "workspace_id": ws.workspace_id,
+                            "name": candidate_name,
+                            "filename": candidate_name,
+                            "kind": extraction.kind,
+                            "page_count": extraction.page_count,
+                            "is_long_strip": extraction.is_long_strip,
+                            "mime_type": mime_type,
+                            "size": len(store_bytes),
+                            "size_bytes": len(store_bytes),
+                            "original_size": len(raw_bytes),
+                            "extraction": extraction.to_metadata_dict(),
+                            "preview": extraction.text[:600],
+                        }
+                    )
+            return {
+                "workspace_id": ws.workspace_id,
+                "uploaded": uploaded_items,
+                "files": uploaded_items,
+            }
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.get("/artifacts/{artifact_id}/preview", dependencies=[Depends(verify_api_key)])
+    async def preview_artifact(artifact_id: str):
+        """Return extracted/OCR text preview and metadata for inline Workspace reading."""
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            art = artifact_manager.require(artifact_id)
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                rec = kstore.get_document_record(artifact_id)
+            text = ""
+            if rec:
+                text = rec["text"]
+            elif art.workspace_id and art.path:
+                fpath = workspace_manager._resolve_file(art.workspace_id, art.path)
+                if fpath.exists() and fpath.is_file() and fpath.stat().st_size <= 2 * 1024 * 1024:
+                    ext = fpath.suffix.lower()
+                    if ext in {".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css", ".yaml", ".yml"}:
+                        text = fpath.read_text(encoding="utf-8", errors="replace")[:24000]
+            return {
+                "artifact_id": art.artifact_id,
+                "workspace_id": art.workspace_id,
+                "name": art.name,
+                "mime_type": art.mime_type,
+                "size": art.size,
+                "kind": rec["kind"] if rec else art.artifact_type.value,
+                "ocr_used": rec["ocr_used"] if rec else False,
+                "page_count": rec["page_count"] if rec else 1,
+                "is_long_strip": rec["is_long_strip"] if rec else False,
+                "text": text,
+                "download_url": f"/artifacts/{art.artifact_id}/download",
+            }
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Artifact not found")
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.post(
+        "/workspaces/{workspace_id}/files/{artifact_id}/translate-manga",
+        dependencies=[Depends(verify_api_key)],
+    )
+    async def translate_workspace_manga_page(
+        workspace_id: str,
+        artifact_id: str,
+        request: Request,
+    ):
+        """Translate a manga/manhwa image in-place and return inline image or ZIP bundle."""
+        import re as _re
+
+        body = await _read_json_object(request, allow_empty=True)
+        target_language = str(body.get("target_language") or "English").strip()[:40]
+        if not _re.fullmatch(r"[A-Za-z0-9 _()-]{1,40}", target_language):
+            raise HTTPException(status_code=422, detail="Invalid target_language value")
+
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            ws = workspace_manager.require(workspace_id)
+            art = artifact_manager.require(artifact_id)
+            if art.workspace_id != ws.workspace_id or not art.path:
+                raise HTTPException(status_code=404, detail="Artifact not found in workspace")
+            img_path = workspace_manager._resolve_file(ws.workspace_id, art.path)
+            if not img_path.exists() or not img_path.is_file():
+                raise HTTPException(status_code=404, detail="Image file not found")
+            img_bytes = img_path.read_bytes()
+
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                rec = kstore.get_document_record(artifact_id)
+                boxes = rec["boxes"] if rec and rec.get("boxes") else []
+                is_long_strip = bool(rec["is_long_strip"]) if rec else False
+                img_height = int(rec["image_height"]) if rec else 0
+
+                if not boxes:
+                    extraction = await extract_document(img_bytes, art.name, ocr_mode="manga")
+                    boxes = extraction.boxes
+                    is_long_strip = extraction.is_long_strip
+                    img_height = extraction.image_height
+
+                if not boxes:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="No readable speech-bubble text was detected in this image.",
+                    )
+
+                # Group closed speech bubbles via flood-fill FIRST (keeps adjacent bubbles
+                # separated across black borders) and re-read each bubble crop with manga-ocr.
+                boxes = await asyncio.to_thread(
+                    refine_boxes_with_manga_ocr, img_bytes, boxes
+                )
+
+                main_llm = getattr(default_context_cache.agent_engine, "_llm", None)
+                lt_endpoint = None
+                lt_api_key = None
+                try:
+                    t_cfg = default_context_cache.character_config.tts_preprocessor_config.translator_config
+                    if t_cfg and getattr(t_cfg, "libretranslate", None):
+                        lt_endpoint = getattr(t_cfg.libretranslate, "api_endpoint", None)
+                        lt_api_key = getattr(t_cfg.libretranslate, "api_key", None)
+                except Exception:
+                    pass
+                translations = await translate_ocr_boxes_with_llm(
+                    boxes,
+                    target_language,
+                    main_llm,
+                    libretranslate_endpoint=lt_endpoint,
+                    libretranslate_api_key=lt_api_key,
+                )
+                translated_webp, transcript_md = await asyncio.to_thread(
+                    render_translated_manga_image, img_bytes, boxes, translations
+                )
+
+                stem = Path(art.name).stem
+                out_img_name = f"{stem}_translated.webp"
+                out_md_name = f"{stem}_transcript.md"
+
+                def _replace_artifact(
+                    *,
+                    name: str,
+                    artifact_type: ArtifactType,
+                    mime_type: str,
+                    size: int,
+                    metadata: dict,
+                ):
+                    for attempt in range(2):
+                        for existing_art in artifact_manager.list(workspace_id=ws.workspace_id):
+                            if existing_art.path == name:
+                                try:
+                                    artifact_manager.delete(existing_art.artifact_id)
+                                except KeyError:
+                                    pass
+                                kstore.delete_document_index(existing_art.artifact_id)
+                        try:
+                            return artifact_manager.create(
+                                name=name,
+                                artifact_type=artifact_type,
+                                mime_type=mime_type,
+                                workspace_id=ws.workspace_id,
+                                path=name,
+                                size=size,
+                                metadata=metadata,
+                            )
+                        except FileExistsError:
+                            if attempt == 1:
+                                raise
+                            # Reload from DB in case a concurrent request created it
+                            _, fresh_am = _artifact_managers()
+                            try:
+                                for existing_art in fresh_am.list(workspace_id=ws.workspace_id):
+                                    if existing_art.path == name:
+                                        fresh_am.delete(existing_art.artifact_id)
+                                        kstore.delete_document_index(existing_art.artifact_id)
+                            finally:
+                                fresh_am.close()
+
+                workspace_manager.write_bytes(ws.workspace_id, out_img_name, translated_webp)
+                workspace_manager.write_bytes(
+                    ws.workspace_id, out_md_name, transcript_md.encode("utf-8")
+                )
+
+                img_art = _replace_artifact(
+                    name=out_img_name,
+                    artifact_type=ArtifactType.IMAGE,
+                    mime_type="image/webp",
+                    size=len(translated_webp),
+                    metadata={"source": "manga_translation", "source_artifact_id": artifact_id},
+                )
+                md_art = _replace_artifact(
+                    name=out_md_name,
+                    artifact_type=ArtifactType.DOCUMENT,
+                    mime_type="text/markdown",
+                    size=len(transcript_md.encode("utf-8")),
+                    metadata={"source": "manga_translation", "source_artifact_id": artifact_id},
+                )
+                kstore.upsert_document_index(
+                    artifact_id=md_art.artifact_id,
+                    workspace_id=ws.workspace_id,
+                    filename=out_md_name,
+                    kind="text",
+                    text=transcript_md,
+                    page_count=1,
+                    ocr_used=True,
+                )
+
+                use_zip = should_bundle_as_zip(image_count=1, max_image_height=img_height) or is_long_strip
+                zip_art_id = None
+                if use_zip:
+                    zip_bytes = build_translated_zip_bundle(
+                        [(out_img_name, translated_webp)], transcript_md
+                    )
+                    zip_name = f"{stem}_translated.zip"
+                    workspace_manager.write_bytes(ws.workspace_id, zip_name, zip_bytes)
+                    zip_art = _replace_artifact(
+                        name=zip_name,
+                        artifact_type=ArtifactType.FILE,
+                        mime_type="application/zip",
+                        size=len(zip_bytes),
+                        metadata={"source": "manga_translation", "source_artifact_id": artifact_id},
+                    )
+                    zip_art_id = zip_art.artifact_id
+
+            return {
+                "workspace_id": ws.workspace_id,
+                "target_language": target_language,
+                "delivery_mode": "zip_bundle" if use_zip else "inline",
+                "translated_image_artifact_id": img_art.artifact_id,
+                "translated_image_url": f"/artifacts/{img_art.artifact_id}/download",
+                "translated_artifact": {
+                    "artifact_id": img_art.artifact_id,
+                    "filename": out_img_name,
+                    "download_url": f"/artifacts/{img_art.artifact_id}/download",
+                },
+                "transcript_artifact_id": md_art.artifact_id,
+                "zip_artifact_id": zip_art_id,
+                "zip_download_url": f"/artifacts/{zip_art_id}/download" if zip_art_id else None,
+                "bubble_count": len(boxes),
+                "transcript": transcript_md,
+            }
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Workspace or artifact not found")
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    # ------------------------------------------------------------------
+    # Assistant Skills / Knowledge Endpoints
+    # ------------------------------------------------------------------
+    async def _refresh_skills() -> bool:
+        fn = getattr(default_context_cache, "refresh_assistant_skills", None)
+        if callable(fn):
+            try:
+                return bool(await fn())
+            except Exception:
+                return False
+        return False
+
+    @router.get("/api/skills", dependencies=[Depends(verify_api_key)])
+    async def list_assistant_skills():
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                skills = kstore.list_skills()
+                _, used_chars, max_chars = kstore.build_active_skills_prompt()
+            return {
+                "skills": [s.to_dict() for s in skills],
+                "budget_used_chars": used_chars,
+                "budget_max_chars": max_chars,
+            }
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.post("/api/skills", dependencies=[Depends(verify_api_key)])
+    async def create_assistant_skill(request: Request):
+        body = await _read_json_object(request)
+        title = str(body.get("title") or "").strip()
+        content = str(body.get("content") or "").strip()
+        source_artifact_id = body.get("source_artifact_id")
+        enabled = bool(body.get("enabled", True))
+
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                if source_artifact_id and not content:
+                    rec = kstore.get_document_record(str(source_artifact_id))
+                    if not rec or not rec.get("text"):
+                        raise HTTPException(
+                            status_code=404,
+                            detail="Source document text not found for pinning as skill",
+                        )
+                    content = rec["text"]
+                    if not title:
+                        title = Path(rec["filename"]).stem.replace("_", " ").replace("-", " ")
+                try:
+                    skill = kstore.create_skill(
+                        title=title,
+                        content=content,
+                        source_artifact_id=str(source_artifact_id) if source_artifact_id else None,
+                        enabled=enabled,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                _, used_chars, max_chars = kstore.build_active_skills_prompt()
+            applied = await _refresh_skills()
+            return {
+                "skill": skill.to_dict(),
+                "budget_used_chars": used_chars,
+                "budget_max_chars": max_chars,
+                "runtime_applied": applied,
+            }
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.patch("/api/skills/{skill_id}", dependencies=[Depends(verify_api_key)])
+    async def update_assistant_skill(skill_id: str, request: Request):
+        body = await _read_json_object(request)
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                try:
+                    skill = kstore.update_skill(
+                        skill_id,
+                        title=body.get("title") if "title" in body else None,
+                        content=body.get("content") if "content" in body else None,
+                        enabled=body.get("enabled") if "enabled" in body else None,
+                    )
+                except KeyError as exc:
+                    raise HTTPException(status_code=404, detail="Skill not found") from exc
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                _, used_chars, max_chars = kstore.build_active_skills_prompt()
+            applied = await _refresh_skills()
+            return {
+                "skill": skill.to_dict(),
+                "budget_used_chars": used_chars,
+                "budget_max_chars": max_chars,
+                "runtime_applied": applied,
+            }
+        finally:
+            artifact_manager.close()
+            workspace_manager.close()
+
+    @router.delete("/api/skills/{skill_id}", dependencies=[Depends(verify_api_key)])
+    async def delete_assistant_skill(skill_id: str):
+        workspace_manager, artifact_manager = _artifact_managers()
+        try:
+            with AssistantKnowledgeStore(workspace_manager.root_dir) as kstore:
+                if not kstore.delete_skill(skill_id):
+                    raise HTTPException(status_code=404, detail="Skill not found")
+                _, used_chars, max_chars = kstore.build_active_skills_prompt()
+            applied = await _refresh_skills()
+            return {
+                "success": True,
+                "skill_id": skill_id,
+                "budget_used_chars": used_chars,
+                "budget_max_chars": max_chars,
+                "runtime_applied": applied,
+            }
         finally:
             artifact_manager.close()
             workspace_manager.close()

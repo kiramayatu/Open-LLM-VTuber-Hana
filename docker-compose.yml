@@ -45,3 +45,17 @@ services:
     depends_on:
       - open-llm-vtuber
 
+  # Optional local LibreTranslate sidecar for Stage-1 manga/doc drafts
+  # Enable with: docker compose --profile translate up -d
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    container_name: open-llm-vtuber-libretranslate
+    restart: unless-stopped
+    profiles:
+      - translate
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      - LT_LOAD_ONLY=en,ja,ko,zh,id,es
+      - LT_UPDATE_MODELS=false
+

@@ -35,9 +35,13 @@ conda
 # Sensitive data
 .env
 .env.*
+!.env.example
 api_keys.py
 src/open_llm_vtuber/llm/user_credentials.json
 .llm_provider_secret.key
+*.key
+*.pem
+*.crt
 
 # Database files
 memory.db
@@ -46,9 +50,15 @@ memory.db.bk
 .llm_providers.sqlite3-*
 .tts_providers.sqlite3
 .tts_providers.sqlite3-*
+.workspaces.sqlite3
+.workspaces.sqlite3-*
+.assistant_knowledge.sqlite3
+.assistant_knowledge.sqlite3-*
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+*.db-wal
+*.db-shm
 
 # Logs
 server.log
@@ -96,3 +106,7 @@ graphify-out/
 generated_files/
 certs/
 data/
+.cache/
+*.bak
+*.swp
+*.tmp

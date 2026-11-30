@@ -686,10 +686,40 @@ class ServiceContext:
 
             persona_prompt += prompt_content
 
+        # Inject active user-pinned Assistant Skills / Knowledge (bounded budget)
+        try:
+            from .artifacts.skills import AssistantKnowledgeStore
+
+            with AssistantKnowledgeStore("generated_files") as kstore:
+                skills_block, used_chars, _ = kstore.build_active_skills_prompt()
+                if skills_block:
+                    persona_prompt += skills_block
+                    logger.info(
+                        f"Injected active Assistant Skills into system prompt ({used_chars} chars)"
+                    )
+        except Exception as skill_err:
+            logger.debug(f"Skipping Assistant Skills injection: {skill_err}")
+
         logger.debug("\n === System Prompt ===")
         logger.debug(persona_prompt)
 
         return persona_prompt
+
+    async def refresh_assistant_skills(self) -> bool:
+        """Rebuild system prompt with updated Assistant Skills and propagate live to sessions."""
+        if not self.character_config:
+            return False
+        new_system_prompt = await self.construct_system_prompt(
+            self.character_config.persona_prompt
+        )
+        self.system_prompt = new_system_prompt
+        if self.agent_engine and hasattr(self.agent_engine, "set_system"):
+            self.agent_engine.set_system(new_system_prompt)
+        for session_ctx in list(self._session_contexts):
+            session_ctx.system_prompt = new_system_prompt
+            if session_ctx.agent_engine and hasattr(session_ctx.agent_engine, "set_system"):
+                session_ctx.agent_engine.set_system(new_system_prompt)
+        return True
 
     async def handle_config_switch(
         self,

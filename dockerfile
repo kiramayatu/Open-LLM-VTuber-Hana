@@ -30,6 +30,8 @@ RUN curl https://bootstrap.pypa.io/get-pip.py | python3 - && \
         "openpyxl>=3.1.5" \
         "reportlab>=4.2.5" \
         "python-pptx>=1.0.2" \
+        "pymupdf>=1.24.0" \
+        "rapidocr-onnxruntime>=1.3.0" \
         funasr modelscope huggingface_hub pywhispercpp torch torchaudio edge-tts azure-cognitiveservices-speech py3-tts
 
 # MeloTTS installation

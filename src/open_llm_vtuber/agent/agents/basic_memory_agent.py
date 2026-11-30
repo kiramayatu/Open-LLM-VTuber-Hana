@@ -38,6 +38,12 @@ from ...mcpp.tool_executor import ToolExecutor
 from ...artifacts.workspace import WorkspaceManager
 from ...artifacts.manager import ArtifactManager
 from ...artifacts.tools import ARTIFACT_TOOLS_OPENAI, ARTIFACT_TOOLS_CLAUDE, ArtifactToolService
+from ...artifacts.skills import AssistantKnowledgeStore
+from ...artifacts.lookup_tools import (
+    WorkspaceLookupService,
+    get_workspace_lookup_tools_claude,
+    get_workspace_lookup_tools_openai,
+)
 
 
 class BasicMemoryAgent(AgentInterface):
@@ -102,7 +108,20 @@ class BasicMemoryAgent(AgentInterface):
             if self._artifact_workspace_manager and self._artifact_manager
             else None
         )
-        if self._artifact_service is not None and self._tool_executor is None:
+        self._knowledge_store: Optional[AssistantKnowledgeStore] = None
+        self._workspace_lookup_service: Optional[WorkspaceLookupService] = None
+        try:
+            self._knowledge_store = AssistantKnowledgeStore(artifact_workspace_root)
+            self._workspace_lookup_service = WorkspaceLookupService(
+                self._knowledge_store
+            )
+        except Exception as exc:
+            logger.warning(f"Failed to initialize WorkspaceLookupService: {exc}")
+
+        if (
+            self._artifact_service is not None
+            or self._workspace_lookup_service is not None
+        ) and self._tool_executor is None:
             self._tool_executor = ToolExecutor(
                 mcp_client=None,
                 tool_manager=tool_manager,
@@ -118,6 +137,12 @@ class BasicMemoryAgent(AgentInterface):
             self._tool_executor.configure_artifact_generation(
                 max_concurrent_jobs=artifact_generation_max_concurrent_jobs,
                 max_job_seconds=artifact_generation_max_job_seconds,
+            )
+        if self._tool_executor is not None and hasattr(
+            self._tool_executor, "set_workspace_lookup_service"
+        ):
+            self._tool_executor.set_workspace_lookup_service(
+                self._workspace_lookup_service
             )
 
         self._formatted_tools_openai = []
@@ -737,6 +762,41 @@ class BasicMemoryAgent(AgentInterface):
                 )
 
             messages = self._to_messages(effective_input)
+
+            # Resolve @filename.ext mentions into framed document context for this turn only
+            # (without bloating long-term conversation memory).
+            if self._workspace_lookup_service is not None and messages:
+                raw_user_text = self._to_text_prompt(effective_input)
+                resolved_mentions = self._workspace_lookup_service.resolve_at_mentions(
+                    raw_user_text
+                )
+                if resolved_mentions:
+                    mention_block = "\n\n".join(
+                        framed for _, framed in resolved_mentions
+                    )
+                    last_msg = messages[-1]
+                    if last_msg.get("role") == "user":
+                        if isinstance(last_msg.get("content"), list):
+                            last_msg["content"] = list(last_msg["content"]) + [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        "\n\n[Referenced Workspace Documents]\n"
+                                        + mention_block
+                                    ),
+                                }
+                            ]
+                        elif isinstance(last_msg.get("content"), str):
+                            last_msg["content"] = (
+                                last_msg["content"]
+                                + "\n\n[Referenced Workspace Documents]\n"
+                                + mention_block
+                            )
+
+            has_workspace_docs = (
+                self._workspace_lookup_service is not None
+                and self._workspace_lookup_service.has_indexed_documents()
+            )
             tools = None
             tool_mode = None
             llm_supports_native_tools = False
@@ -746,15 +806,20 @@ class BasicMemoryAgent(AgentInterface):
                 or self._artifact_generation_enabled
                 or self._coding_llm is not None
                 or self._automation_llm is not None
+                or has_workspace_docs
             ):
                 tools = None
                 if isinstance(self._llm, ClaudeAsyncLLM):
                     tool_mode = "Claude"
-                    tools = self._formatted_tools_claude
+                    tools = list(self._formatted_tools_claude)
+                    if has_workspace_docs:
+                        tools.extend(get_workspace_lookup_tools_claude())
                     llm_supports_native_tools = True
                 elif isinstance(self._llm, OpenAICompatibleAsyncLLM):
                     tool_mode = "OpenAI"
-                    tools = self._formatted_tools_openai
+                    tools = list(self._formatted_tools_openai)
+                    if has_workspace_docs:
+                        tools.extend(get_workspace_lookup_tools_openai())
                     llm_supports_native_tools = True
                 else:
                     logger.warning(

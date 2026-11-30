@@ -17,6 +17,10 @@ from .types import ToolCallObject
 from .mcp_client import MCPClient
 from .tool_manager import ToolManager
 from ..artifacts.tools import ARTIFACT_TOOL_NAMES, ArtifactToolService
+from ..artifacts.lookup_tools import (
+    WORKSPACE_LOOKUP_TOOL_NAMES,
+    WorkspaceLookupService,
+)
 from ..artifacts.generation import ArtifactGenerationManager, GenerationLimits
 from ..artifacts.generators import generate_docx, generate_xlsx, generate_pdf, generate_pptx, extension_for
 from ..agent.role_router import ROLE_ROUTER_TOOL_NAMES, RoleRouterService
@@ -40,6 +44,7 @@ class ToolExecutor:
         self._artifact_service = artifact_service
         self._artifact_allowed_tools = set(artifact_allowed_tools or [])
         self._role_router_service: RoleRouterService | None = None
+        self._workspace_lookup_service: WorkspaceLookupService | None = None
         self._artifact_generation = ArtifactGenerationManager(
             GenerationLimits(
                 max_concurrent_jobs=artifact_generation_max_concurrent_jobs,
@@ -53,6 +58,12 @@ class ToolExecutor:
     def set_role_router_service(self, service: RoleRouterService | None) -> None:
         """Attach or update the specialist role router service (coding / automation)."""
         self._role_router_service = service
+
+    def set_workspace_lookup_service(
+        self, service: WorkspaceLookupService | None
+    ) -> None:
+        """Attach or update the read-only Workspace document lookup service."""
+        self._workspace_lookup_service = service
 
     def configure_artifact_generation(self, *, max_concurrent_jobs: int, max_job_seconds: float) -> None:
         """Replace artifact generation limits for an already-created executor."""
@@ -349,6 +360,23 @@ class ToolExecutor:
         Returns:
             tuple: (is_error, text_content, metadata, content_items)
         """
+        if tool_name in WORKSPACE_LOOKUP_TOOL_NAMES:
+            metadata: Dict[str, Any] = {}
+            args = tool_input if isinstance(tool_input, dict) else {}
+            if self._workspace_lookup_service is None:
+                msg = f"Workspace lookup tool '{tool_name}' is not configured."
+                return True, msg, metadata, [{"type": "error", "text": msg}]
+            if tool_name == "workspace_search_docs":
+                is_err, text_content = self._workspace_lookup_service.search_docs(
+                    query=str(args.get("query") or ""),
+                    limit=args.get("limit", 8),
+                )
+            else:
+                is_err, text_content = self._workspace_lookup_service.read_doc(
+                    filename_or_id=str(args.get("filename_or_id") or ""),
+                )
+            item_type = "error" if is_err else "text"
+            return is_err, text_content, metadata, [{"type": item_type, "text": text_content}]
         if tool_name in ROLE_ROUTER_TOOL_NAMES:
             metadata: Dict[str, Any] = {}
             args = tool_input if isinstance(tool_input, dict) else {}
