@@ -1,9 +1,9 @@
 services:
-  open-llm-vtuber:
+  open-assistant:
     build:
       context: .
       dockerfile: dockerfile
-    container_name: open-llm-vtuber
+    container_name: open-assistant
     restart: unless-stopped
     ports:
       - "${OLV_PORT:-12393}:12393"
@@ -35,7 +35,7 @@ services:
   # Optional Cloudflare Tunnel sidecar (enable with: docker compose --profile cloudflare up -d)
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: open-llm-vtuber-cloudflared
+    container_name: open-assistant-cloudflared
     restart: unless-stopped
     profiles:
       - cloudflare
@@ -43,13 +43,13 @@ services:
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
-      - open-llm-vtuber
+      - open-assistant
 
   # Optional local LibreTranslate sidecar for Stage-1 manga/doc drafts
   # Enable with: docker compose --profile translate up -d
   libretranslate:
     image: libretranslate/libretranslate:latest
-    container_name: open-llm-vtuber-libretranslate
+    container_name: open-assistant-libretranslate
     restart: unless-stopped
     profiles:
       - translate
@@ -58,4 +58,22 @@ services:
     environment:
       - LT_LOAD_ONLY=en,ja,ko,zh,id,es
       - LT_UPDATE_MODELS=false
+
+  # Optional self-hosted n8n automation hub (free Community Edition) for Google Calendar & reminders
+  # Enable with: docker compose --profile n8n up -d
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: open-anime-assistant-n8n
+    restart: unless-stopped
+    profiles:
+      - n8n
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - GENERIC_TIMEZONE=${TZ:-UTC}
+    volumes:
+      - ./n8n_data:/home/node/.n8n
 

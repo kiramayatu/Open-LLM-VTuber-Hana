@@ -27,7 +27,7 @@ jobs:
       - name: Clone repository
         uses: actions/checkout@v3
         with:
-          repository: Open-LLM-VTuber/Open-LLM-VTuber
+          repository: Open Assistant/Open Assistant
           ref: ${{ github.event.inputs.target_branch }}
           submodules: true
           fetch-depth: 1
@@ -39,7 +39,7 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@v3
         with:
-          repository: Open-LLM-VTuber/Open-LLM-VTuber
+          repository: Open Assistant/Open Assistant
           ref: v1-release
           submodules: true
           fetch-depth: 1
@@ -96,7 +96,7 @@ jobs:
         run: |
           echo "Creating Chinese version..."
           cp config_templates/conf.ZH.default.yaml conf.yaml
-          zip -r Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip . -x "*.zip"
+          zip -r Open Assistant-v${{ env.VERSION }}-zh.zip . -x "*.zip"
           rm conf.yaml
 
       # Create English version
@@ -104,7 +104,7 @@ jobs:
         run: |
           echo "Creating English version..."
           cp config_templates/conf.default.yaml conf.yaml
-          zip -r Open-LLM-VTuber-v${{ env.VERSION }}-en.zip . -x "*.zip"
+          zip -r Open Assistant-v${{ env.VERSION }}-en.zip . -x "*.zip"
           rm conf.yaml
 
       # Get latest Electron app
@@ -114,7 +114,7 @@ jobs:
           set -e
 
           # Fetch the latest release JSON from the GitHub API
-          RELEASE_JSON=$(curl --silent "https://api.github.com/repos/Open-LLM-VTuber/Open-LLM-VTuber-Web/releases/latest")
+          RELEASE_JSON=$(curl --silent "https://api.github.com/repos/Open Assistant/Open Assistant-Web/releases/latest")
 
           # Use jq to extract browser_download_url for assets ending with .exe or .dmg
           ASSET_URLS=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".exe") or endswith(".dmg")) | .browser_download_url')
@@ -131,32 +131,32 @@ jobs:
         if: ${{ github.event.inputs.create_github_release == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Open-LLM-VTuber-v${{ env.VERSION }}-zh
-          path: Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip
+          name: Open Assistant-v${{ env.VERSION }}-zh
+          path: Open Assistant-v${{ env.VERSION }}-zh.zip
           retention-days: 30
 
       - name: Upload English version to GitHub Actions artifacts
         if: ${{ github.event.inputs.create_github_release == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Open-LLM-VTuber-v${{ env.VERSION }}-en
-          path: Open-LLM-VTuber-v${{ env.VERSION }}-en.zip
+          name: Open Assistant-v${{ env.VERSION }}-en
+          path: Open Assistant-v${{ env.VERSION }}-en.zip
           retention-days: 30
 
       - name: Upload Windows installer to GitHub Actions artifacts
         if: ${{ github.event.inputs.create_github_release == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Open-LLM-VTuber-v${{ env.VERSION }}-windows
-          path: open-llm-vtuber-electron-*-setup.exe
+          name: Open Assistant-v${{ env.VERSION }}-windows
+          path: open-assistant-electron-*-setup.exe
           retention-days: 30
 
       - name: Upload macOS installer to GitHub Actions artifacts
         if: ${{ github.event.inputs.create_github_release == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Open-LLM-VTuber-v${{ env.VERSION }}-macos
-          path: open-llm-vtuber-electron-*.dmg
+          name: Open Assistant-v${{ env.VERSION }}-macos
+          path: open-assistant-electron-*.dmg
           retention-days: 30
 
       - name: Debug input parameters
@@ -184,11 +184,11 @@ jobs:
           echo "AWS CLI configured, preparing to upload files..."
 
           # Create version directory in bucket
-          aws s3 --endpoint-url=$R2_ENDPOINT cp --recursive --acl public-read . s3://open-llm-vtuber-release/v${{ env.VERSION }}/ --exclude "*" --include "Open-LLM-VTuber-v${{ env.VERSION }}-*.zip" --include "open-llm-vtuber-electron-*.dmg" --include "open-llm-vtuber-electron-*-setup.exe"
+          aws s3 --endpoint-url=$R2_ENDPOINT cp --recursive --acl public-read . s3://open-assistant-release/v${{ env.VERSION }}/ --exclude "*" --include "Open Assistant-v${{ env.VERSION }}-*.zip" --include "open-assistant-electron-*.dmg" --include "open-assistant-electron-*-setup.exe"
 
           # Output public URLs
           echo "Files uploaded to R2. Public URLs:"
-          for file in Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip Open-LLM-VTuber-v${{ env.VERSION }}-en.zip open-llm-vtuber-electron-*.dmg open-llm-vtuber-electron-*-setup.exe; do
+          for file in Open Assistant-v${{ env.VERSION }}-zh.zip Open Assistant-v${{ env.VERSION }}-en.zip open-assistant-electron-*.dmg open-assistant-electron-*-setup.exe; do
             echo "$R2_PUBLIC_URL/v${{ env.VERSION }}/$file"
           done   
 
@@ -201,22 +201,22 @@ jobs:
           R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
         run: |
           # Get electron app version from filenames
-          EXE_VERSION=$(ls open-llm-vtuber-electron-*-setup.exe | sed -E 's/open-llm-vtuber-electron-(.*)-setup.exe/\1/')
-          DMG_VERSION=$(ls open-llm-vtuber-electron-*.dmg | sed -E 's/open-llm-vtuber-electron-(.*).dmg/\1/')
+          EXE_VERSION=$(ls open-assistant-electron-*-setup.exe | sed -E 's/open-assistant-electron-(.*)-setup.exe/\1/')
+          DMG_VERSION=$(ls open-assistant-electron-*.dmg | sed -E 's/open-assistant-electron-(.*).dmg/\1/')
           
           # Create markdown text with download links and save to file
           cat > download-links.md << EOF
           
           ## Faster download links for Chinese users 给内地用户准备的(相对)快速的下载链接
-          Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip (包含 sherpa onnx asr 的 sense-voice 模型，就不用再从github上拉取了)
-          - [Open-LLM-VTuber-v${{ env.VERSION }}-en.zip]($R2_PUBLIC_URL/v${{ env.VERSION }}/Open-LLM-VTuber-v${{ env.VERSION }}-en.zip)
-          - [Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip]($R2_PUBLIC_URL/v${{ env.VERSION }}/Open-LLM-VTuber-v${{ env.VERSION }}-zh.zip)
+          Open Assistant-v${{ env.VERSION }}-zh.zip (包含 sherpa onnx asr 的 sense-voice 模型，就不用再从github上拉取了)
+          - [Open Assistant-v${{ env.VERSION }}-en.zip]($R2_PUBLIC_URL/v${{ env.VERSION }}/Open Assistant-v${{ env.VERSION }}-en.zip)
+          - [Open Assistant-v${{ env.VERSION }}-zh.zip]($R2_PUBLIC_URL/v${{ env.VERSION }}/Open Assistant-v${{ env.VERSION }}-zh.zip)
           
-          open-llm-vtuber-electron-$EXE_VERSION-frontend.exe (桌面版前端，Windows)
-          - [open-llm-vtuber-electron-$EXE_VERSION-setup.exe]($R2_PUBLIC_URL/v${{ env.VERSION }}/open-llm-vtuber-electron-$EXE_VERSION-setup.exe)
+          open-assistant-electron-$EXE_VERSION-frontend.exe (桌面版前端，Windows)
+          - [open-assistant-electron-$EXE_VERSION-setup.exe]($R2_PUBLIC_URL/v${{ env.VERSION }}/open-assistant-electron-$EXE_VERSION-setup.exe)
           
-          open-llm-vtuber-electron-$DMG_VERSION-frontend.dmg (桌面版前端，macOS)
-          - [open-llm-vtuber-electron-$DMG_VERSION.dmg]($R2_PUBLIC_URL/v${{ env.VERSION }}/open-llm-vtuber-electron-$DMG_VERSION.dmg)
+          open-assistant-electron-$DMG_VERSION-frontend.dmg (桌面版前端，macOS)
+          - [open-assistant-electron-$DMG_VERSION.dmg]($R2_PUBLIC_URL/v${{ env.VERSION }}/open-assistant-electron-$DMG_VERSION.dmg)
           EOF
           
           echo "Download links markdown file created"

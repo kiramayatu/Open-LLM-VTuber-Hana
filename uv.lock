@@ -1501,7 +1501,7 @@ wheels = [
 ]
 
 [[package]]
-name = "open-llm-vtuber"
+name = "open-assistant"
 version = "1.2.1"
 source = { virtual = "." }
 dependencies = [

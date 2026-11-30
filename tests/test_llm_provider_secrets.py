@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from open_llm_vtuber.config_manager.llm_provider import (
+from open_assistant.config_manager.llm_provider import (
     LLMProviderCreate,
     LLMProviderStore,
 )
-from open_llm_vtuber.config_manager.llm_provider_secrets import (
+from open_assistant.config_manager.llm_provider_secrets import (
     LLMProviderSecretError,
     SECRET_CIPHERTEXT_PREFIX,
     SETTINGS_CIPHERTEXT_PREFIX,

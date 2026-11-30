@@ -2,14 +2,14 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from open_llm_vtuber.config_manager.agent import AgentConfig
-from open_llm_vtuber.config_manager.llm_provider import (
+from open_assistant.config_manager.agent import AgentConfig
+from open_assistant.config_manager.llm_provider import (
     LLMProvider,
     LLMProviderCreate,
     LLMProviderStore,
     LLMProviderType,
 )
-from open_llm_vtuber.config_manager.llm_provider_runtime import (
+from open_assistant.config_manager.llm_provider_runtime import (
     import_legacy_provider,
     provider_from_legacy_config,
     provider_to_legacy_config,

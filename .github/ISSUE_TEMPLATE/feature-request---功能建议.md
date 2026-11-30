@@ -19,9 +19,9 @@ assignees: ''
 
 [在此处输入期望的解决方案 / Type desired solution here]
 
-### 此功能为何对 Open-LLM-VTuber 很重要？ / Why is this important for Open-LLM-VTuber?
-*请解释为什么这个功能对 Open-LLM-VTuber 项目来说是实用且重要的。它能带来什么价值？例如，它如何提升用户体验、扩展项目能力、解决核心痛点等。*
-*Explain why this feature would be useful and significant for the Open-LLM-VTuber project. What value does it add? For example, how does it improve user experience, extend project capabilities, or solve core pain points?*
+### 此功能为何对 Open Assistant 很重要？ / Why is this important for Open Assistant?
+*请解释为什么这个功能对 Open Assistant 项目来说是实用且重要的。它能带来什么价值？例如，它如何提升用户体验、扩展项目能力、解决核心痛点等。*
+*Explain why this feature would be useful and significant for the Open Assistant project. What value does it add? For example, how does it improve user experience, extend project capabilities, or solve core pain points?*
 
 [在此处说明其重要性 / Explain its importance here]
 

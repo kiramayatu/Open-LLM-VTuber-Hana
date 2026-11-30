@@ -13,8 +13,8 @@ import uvicorn
 from loguru import logger
 from upgrade_codes.upgrade_manager import UpgradeManager
 
-from src.open_llm_vtuber.server import WebSocketServer
-from src.open_llm_vtuber.config_manager import Config, read_yaml, validate_config
+from src.open_assistant.server import WebSocketServer
+from src.open_assistant.config_manager import Config, read_yaml, validate_config
 
 os.environ["HF_HOME"] = str(Path(__file__).parent / "models")
 os.environ["MODELSCOPE_CACHE"] = str(Path(__file__).parent / "models")
@@ -153,8 +153,8 @@ def ensure_self_signed_cert(
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name(
         [
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Open-LLM-VTuber Local HTTPS"),
-            x509.NameAttribute(NameOID.COMMON_NAME, "Open-LLM-VTuber Local Server"),
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Open Assistant Local HTTPS"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "Open Assistant Local Server"),
         ]
     )
 
@@ -205,7 +205,7 @@ def ensure_self_signed_cert(
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Open-LLM-VTuber Server")
+    parser = argparse.ArgumentParser(description="Open Assistant Server")
     parser.add_argument("--verbose", action="store_true", help="Enable verbose logging")
     parser.add_argument(
         "--hf_mirror", action="store_true", help="Use Hugging Face mirror"
@@ -245,7 +245,7 @@ def parse_args(argv=None):
 @logger.catch
 def run(console_log_level: str, args=None):
     init_logger(console_log_level)
-    logger.info(f"Open-LLM-VTuber, version v{get_version()}")
+    logger.info(f"Open Assistant, version v{get_version()}")
 
     # Get selected language
     lang = upgrade_manager.lang

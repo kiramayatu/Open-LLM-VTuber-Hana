@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from open_llm_vtuber.config_manager.llm_provider import LLMProviderStore, LLMProviderType
-from open_llm_vtuber.llm_provider_routes import init_llm_provider_routes
-import open_llm_vtuber.llm_provider_routes as provider_routes
+from open_assistant.config_manager.llm_provider import LLMProviderStore, LLMProviderType
+from open_assistant.llm_provider_routes import init_llm_provider_routes
+import open_assistant.llm_provider_routes as provider_routes
 
 
 API_KEY = "olv_test_server_key"
@@ -254,7 +254,7 @@ def test_probe_backend_error_is_generic_and_does_not_echo_secret(tmp_path, monke
 def test_import_yaml_file_uploads_and_masks_secret(tmp_path, monkeypatch):
     import yaml
     from pathlib import Path
-    from open_llm_vtuber.config_manager.agent import AgentConfig
+    from open_assistant.config_manager.agent import AgentConfig
 
     app, _context, db = _build_app(tmp_path, monkeypatch)
     raw = yaml.safe_load((Path(__file__).parents[1] / "conf.yaml").read_text(encoding="utf-8"))

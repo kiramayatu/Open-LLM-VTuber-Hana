@@ -6,12 +6,12 @@ import httpx
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 from pydantic import SecretStr
 
-from open_llm_vtuber.config_manager.llm_provider import (
+from open_assistant.config_manager.llm_provider import (
     LLMProvider,
     LLMProviderCreate,
     LLMProviderType,
 )
-from open_llm_vtuber.config_manager.llm_provider_connection import (
+from open_assistant.config_manager.llm_provider_connection import (
     LLMProviderConnectionManager,
     LLMProviderConnectionError,
 )

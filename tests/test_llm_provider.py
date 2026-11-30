@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from open_llm_vtuber.config_manager.llm_provider import (
+from open_assistant.config_manager.llm_provider import (
     LLMProviderCreate,
     LLMProviderStore,
     LLMProviderType,

@@ -1,13 +1,13 @@
 ![](./assets/banner.kr.jpg)
 
-<h1 align="center">Open-LLM-VTuber</h1>
+<h1 align="center">Open Assistant</h1>
 <h3 align="center">
 
-[![GitHub release](https://img.shields.io/github/v/release/t41372/Open-LLM-VTuber)](https://github.com/t41372/Open-LLM-VTuber/releases) 
-[![license](https://img.shields.io/github/license/t41372/Open-LLM-VTuber)](https://github.com/t41372/Open-LLM-VTuber/blob/master/LICENSE) 
-[![CodeQL](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/actions/workflows/codeql.yml/badge.svg)](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/actions/workflows/codeql.yml)
-[![Ruff](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/actions/workflows/ruff.yml/badge.svg)](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/actions/workflows/ruff.yml)
-[![Docker](https://img.shields.io/badge/t41372%2FOpen--LLM--VTuber-%25230db7ed.svg?logo=docker&logoColor=blue&labelColor=white&color=blue)](https://hub.docker.com/r/t41372/open-llm-vtuber) 
+[![GitHub release](https://img.shields.io/github/v/release/t41372/Open Assistant)](https://github.com/t41372/Open Assistant/releases) 
+[![license](https://img.shields.io/github/license/t41372/Open Assistant)](https://github.com/t41372/Open Assistant/blob/master/LICENSE) 
+[![CodeQL](https://github.com/Open Assistant/Open Assistant/actions/workflows/codeql.yml/badge.svg)](https://github.com/Open Assistant/Open Assistant/actions/workflows/codeql.yml)
+[![Ruff](https://github.com/Open Assistant/Open Assistant/actions/workflows/ruff.yml/badge.svg)](https://github.com/Open Assistant/Open Assistant/actions/workflows/ruff.yml)
+[![Docker](https://img.shields.io/badge/t41372%2FOpen--LLM--VTuber-%25230db7ed.svg?logo=docker&logoColor=blue&labelColor=white&color=blue)](https://hub.docker.com/r/t41372/open-assistant) 
 [![QQ Group](https://img.shields.io/badge/QQ_Group-792615362-white?style=flat&logo=qq&logoColor=white)](https://qm.qq.com/q/ngvNUQpuKI)
 [![QQ Channel](https://img.shields.io/badge/QQ_Channel_(dev)-pd93364606-white?style=flat&logo=qq&logoColor=white)](https://pd.qq.com/s/tt54r3bu)
 
@@ -15,13 +15,13 @@
 [![BuyMeACoffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/yi.ting)
 [![](https://dcbadge.limes.pink/api/server/3UDA8YFDXx)](https://discord.gg/3UDA8YFDXx)
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Open-LLM-VTuber/Open-LLM-VTuber)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Open Assistant/Open Assistant)
 
-[ENGLISH README](https://github.com/t41372/Open-LLM-VTuber/blob/main/README.md) | [中文 README](https://github.com/t41372/Open-LLM-VTuber/blob/main/README.CN.md) | 한국어 README | [日本語 README](https://github.com/t41372/Open-LLM-VTuber/blob/main/README.JP.md)
+[ENGLISH README](https://github.com/t41372/Open Assistant/blob/main/README.md) | [中文 README](https://github.com/t41372/Open Assistant/blob/main/README.CN.md) | 한국어 README | [日本語 README](https://github.com/t41372/Open Assistant/blob/main/README.JP.md)
 
-[문서](https://open-llm-vtuber.github.io/docs/quick-start) | [![Roadmap](https://img.shields.io/badge/Roadmap-GitHub_Project-yellow)](https://github.com/orgs/Open-LLM-VTuber/projects/2)
+[문서](https://open-assistant.github.io/docs/quick-start) | [![Roadmap](https://img.shields.io/badge/Roadmap-GitHub_Project-yellow)](https://github.com/orgs/Open Assistant/projects/2)
 
-<a href="https://trendshift.io/repositories/12358" target="_blank"><img src="https://trendshift.io/api/badge/repositories/12358" alt="t41372%2FOpen-LLM-VTuber | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/12358" target="_blank"><img src="https://trendshift.io/api/badge/repositories/12358" alt="t41372%2FOpen Assistant | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
 </h3>
 
@@ -42,13 +42,13 @@
 ## ⭐️ 이 프로젝트는 무엇인가요?
 
 
-**Open-LLM-VTuber**는 **실시간 음성 대화**와 **시각적 인식**을 지원할 뿐만 아니라, 생동감 있는 **Live2D 아바타**를 갖춘 **음성 상호작용 AI 동반자**입니다. 모든 기능은 컴퓨터에서 완전히 오프라인으로 실행할 수 있습니다!
+**Open Assistant**는 **실시간 음성 대화**와 **시각적 인식**을 지원할 뿐만 아니라, 생동감 있는 **Live2D 아바타**를 갖춘 **음성 상호작용 AI 동반자**입니다. 모든 기능은 컴퓨터에서 완전히 오프라인으로 실행할 수 있습니다!
 
 개인적인 AI 동반자로 활용할 수 있습니다 — `virtual girlfriend`, `boyfriend`, `cute pet` 등 원하는 어떤 캐릭터든 기대에 맞출 수 있습니다. 이 프로젝트는 `Windows`, `macOS`, `Linux`를 완전히 지원하며, **웹 버전**과 **데스크톱 클라이언트**의 두 가지 사용 모드를 제공합니다. 특히 **투명 배경 데스크톱 펫 모드**를 지원하여, AI 동반자가 화면 어디에서든 함께할 수 있습니다.
 
 장기 메모리 기능은 일시적으로 제거되었지만(곧 다시 제공될 예정), 채팅 로그의 **지속 저장** 덕분에 이전에 끝내지 못한 대화를 **중단 없이 이어갈 수 있으며**, 소중한 상호작용 순간을 잃지 않을 수 있습니다.
 
-백엔드 지원 측면에서, 다양한 LLM 추론, 텍스트-투-스피치, 음성 인식 솔루션을 통합했습니다. AI 동반자를 맞춤 설정하고 싶다면, [Character Customization Guide](https://open-llm-vtuber.github.io/docs/user-guide/live2d)를 참고하여 AI 동반자의 외형과 성격을 커스터마이즈할 수 있습니다.
+백엔드 지원 측면에서, 다양한 LLM 추론, 텍스트-투-스피치, 음성 인식 솔루션을 통합했습니다. AI 동반자를 맞춤 설정하고 싶다면, [Character Customization Guide](https://open-assistant.github.io/docs/user-guide/live2d)를 참고하여 AI 동반자의 외형과 성격을 커스터마이즈할 수 있습니다.
 
 이 프로젝트가 `Open-LLM-Companion`이나 `Open-LLM-Waifu`가 아닌 `Open-LLM-Vtuber`라는 이름을 가진 이유는, 초기 개발 목표가 **Windows 외 플랫폼에서도 오프라인으로 실행 가능한 오픈소스 솔루션을 활용**하여 **폐쇄형 AI Vtuber인 `neuro-sama`를 재현**하는 것이었기 때문입니다.
 
@@ -100,13 +100,13 @@
 
 ## 🚀 빠른 시작
 
-설치는 문서의 [Quick Start](https://open-llm-vtuber.github.io/docs/quick-start) 섹션을 참고하세요.
+설치는 문서의 [Quick Start](https://open-assistant.github.io/docs/quick-start) 섹션을 참고하세요.
 
 
 
 
 ## ☝ 업데이트
-> :warning: `v1.0.0` 버전은 **호환되지 않는 변경 사항**이 있어 재배포가 필요합니다. 아래 방법으로 업데이트**할 수는** 있으나, `conf.yaml` 파일이 호환되지 않으며 대부분의 의존성을 `uv`로 다시 설치해야 합니다. `v1.0.0` 이전 버전에서 업그레이드하는 경우, [최신 배포 가이드](https://open-llm-vtuber.github.io/docs/quick-start)를 참고하여 프로젝트를 다시 배포하는 것을 권장합니다.
+> :warning: `v1.0.0` 버전은 **호환되지 않는 변경 사항**이 있어 재배포가 필요합니다. 아래 방법으로 업데이트**할 수는** 있으나, `conf.yaml` 파일이 호환되지 않으며 대부분의 의존성을 `uv`로 다시 설치해야 합니다. `v1.0.0` 이전 버전에서 업그레이드하는 경우, [최신 배포 가이드](https://open-assistant.github.io/docs/quick-start)를 참고하여 프로젝트를 다시 배포하는 것을 권장합니다.
 
 `v1.0.0` 이후 버전을 설치한 경우, 업데이트는 `uv run update.py`를 사용하세요.
 
@@ -148,14 +148,14 @@
 ## 기여자분들
 이 프로젝트가 가능하도록 해주신 **기여자와 유지보수자분들께 감사드립니다.**
 
-<a href="https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Open-LLM-VTuber/Open-LLM-VTuber" />
+<a href="https://github.com/Open Assistant/Open Assistant/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Open Assistant/Open Assistant" />
 </a>
 
 
 ## 스타 기록 (Star History)
 
-[![Star History Chart](https://api.star-history.com/svg?repos=t41372/open-llm-vtuber&type=Date)](https://star-history.com/#t41372/open-llm-vtuber&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=t41372/open-assistant&type=Date)](https://star-history.com/#t41372/open-assistant&Date)
 
 
 

@@ -1,6 +1,6 @@
 # Open-Anime-Assistant
 
-A self-hosted, voice-interactive **AI VTuber Companion & Productivity Studio** for desktop and mobile web. Built on top of the real-time voice/Live2D streaming core of [Open-LLM-VTuber](https://github.com/t41372/Open-LLM-VTuber), this project expands it into a full multi-LLM assistant with document OCR, in-place manga/manhwa translation, persistent workspaces, assistant skills, and encrypted provider management.
+A self-hosted, voice-interactive **Open Anime Assistant & Productivity Studio** for desktop and mobile web. Built on top of the real-time voice/Live2D streaming core of [Open-LLM-VTuber](https://github.com/t41372/Open-LLM-VTuber), this project expands it into a full multi-LLM anime assistant with document OCR, in-place manga/manhwa/manhua translation, 3-tier personal memory, hybrid RAG, distilled skills, MCP integrations, persistent workspaces, and encrypted provider management.
 
 ---
 
@@ -82,7 +82,7 @@ flowchart LR
 docker compose up -d --build
 
 # View logs
-docker compose logs -f open-llm-vtuber
+docker compose logs -f open-assistant
 ```
 
 ### 2. Optional Sidecars (Cloudflare Tunnel & LibreTranslate)
@@ -136,5 +136,5 @@ uv run run_server.py --host 0.0.0.0 --port 12393 \
 
 ## Credits & Third-Party Licenses
 
-- **Core Voice / Live2D Streaming Engine**: Originally forked from [Open-LLM-VTuber](https://github.com/t41372/Open-LLM-VTuber) (MIT License).
+- **Core Voice / Live2D Streaming Engine**: Originally forked from [Open Assistant](https://github.com/t41372/Open Assistant) (MIT License).
 - **Live2D Sample Models**: Any included Live2D sample models are owned and copyrighted by Live2D Inc. and are governed separately by the [Live2D Free Material License Agreement](https://www.live2d.jp/en/terms/live2d-free-material-license-agreement/) and [Live2D Sample Model Terms of Use](https://www.live2d.com/eula/live2d-sample-model-terms_en.html).

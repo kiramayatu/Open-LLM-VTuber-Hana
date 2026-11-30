@@ -9,17 +9,17 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from open_llm_vtuber.config_manager.tts import (
+from open_assistant.config_manager.tts import (
     ElevenLabsTTSConfig,
     HanaTTSTTSConfig,
     TTSConfig,
 )
-from open_llm_vtuber.config_manager.tts_provider import (
+from open_assistant.config_manager.tts_provider import (
     TTSProviderCreate,
     TTSProviderStore,
     TTSProviderType,
 )
-from open_llm_vtuber.config_manager.tts_provider_runtime import (
+from open_assistant.config_manager.tts_provider_runtime import (
     import_legacy_tts_provider,
     persist_active_tts_to_conf,
     resolve_managed_tts,
@@ -175,11 +175,11 @@ class TestTTSProviderPart1(unittest.TestCase):
         from unittest.mock import patch
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from open_llm_vtuber.config_manager.tts_provider import TTSProvider
-        from open_llm_vtuber.config_manager.tts_provider_connection import (
+        from open_assistant.config_manager.tts_provider import TTSProvider
+        from open_assistant.config_manager.tts_provider_connection import (
             TTSProviderConnectionManager,
         )
-        from open_llm_vtuber.tts_provider_routes import init_tts_provider_routes
+        from open_assistant.tts_provider_routes import init_tts_provider_routes
 
         mgr = TTSProviderConnectionManager(timeout=2.0)
 
@@ -224,7 +224,7 @@ class TestTTSProviderPart1(unittest.TestCase):
                     Path(filepath).unlink(missing_ok=True)
 
             with patch(
-                "open_llm_vtuber.config_manager.tts_provider_connection.TTSFactory.get_tts_engine",
+                "open_assistant.config_manager.tts_provider_connection.TTSFactory.get_tts_engine",
                 return_value=_DummyEngine(),
             ):
                 preview_res = asyncio.run(
@@ -240,7 +240,7 @@ class TestTTSProviderPart1(unittest.TestCase):
 
         # 4. End-to-End FastAPI routes test (/tts/providers)
         with tempfile.TemporaryDirectory() as td, patch(
-            "open_llm_vtuber.tts_provider_routes.persist_active_tts_to_conf"
+            "open_assistant.tts_provider_routes.persist_active_tts_to_conf"
         ):
             db_path = Path(td) / ".tts_providers.sqlite3"
             old_env = os.environ.get("TTS_PROVIDER_STORE_PATH")
@@ -354,7 +354,7 @@ class TestTTSProviderPart1(unittest.TestCase):
                     os.environ["TTS_PROVIDER_STORE_PATH"] = old_env
 
     def test_security_settings_url_and_local_path_traversal_rejection(self):
-        from open_llm_vtuber.config_manager.tts_provider import TTSProvider
+        from open_assistant.config_manager.tts_provider import TTSProvider
 
         # 1. Settings URL fallback rejects file:// or embedded credentials
         bad_url_provider = TTSProvider(
@@ -402,7 +402,7 @@ class TestTTSProviderPart1(unittest.TestCase):
             # Part 3: Centered Studio Modal & Top Status HUD Bar
             self.assertIn('"data-studio-modal":"centered"', bundle_js)
             self.assertIn("reactDomExports.createPortal", bundle_js)
-            self.assertIn("VTuber Studio Settings", bundle_js)
+            self.assertIn("Assistant Studio Settings", bundle_js)
             self.assertIn("Studio Control Center", bundle_js)
             self.assertIn('"data-hud-bar":"top-status"', bundle_js)
             # Part 4: Managed TTS Voice Providers Studio UI
@@ -448,7 +448,7 @@ class TestTTSProviderPart1(unittest.TestCase):
 
         # 2. Verify docker-compose.yml exists with persistent volumes & optional cloudflared
         compose_text = (root / "docker-compose.yml").read_text(encoding="utf-8")
-        self.assertIn("open-llm-vtuber:", compose_text)
+        self.assertIn("open-assistant:", compose_text)
         self.assertIn("./conf.yaml:/app/conf.yaml", compose_text)
         self.assertIn("./data:/app/data", compose_text)
         self.assertIn("cloudflared:", compose_text)

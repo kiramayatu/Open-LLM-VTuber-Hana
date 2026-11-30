@@ -13,9 +13,9 @@ assignees: ''
     
     我已移除配置或日志中的敏感信息。
     
-- [ ]  I have checked the [FAQ](https://docs.llmvtuber.com/docs/faq/) and [existing issues](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/issues).
+- [ ]  I have checked the [FAQ](https://docs.llmvtuber.com/docs/faq/) and [existing issues](https://github.com/Open Assistant/Open Assistant/issues).
     
-    我已查阅[常见问题](https://docs.llmvtuber.com/docs/faq/)和[已有 issue](https://github.com/Open-LLM-VTuber/Open-LLM-VTuber/issues)。
+    我已查阅[常见问题](https://docs.llmvtuber.com/docs/faq/)和[已有 issue](https://github.com/Open Assistant/Open Assistant/issues)。
     
 - [ ]  I am using the latest version of the project.
     
@@ -26,9 +26,9 @@ assignees: ''
 
 ### 2. Environment Details / 环境信息
 
-- How did you install Open-LLM-VTuber:
+- How did you install Open Assistant:
     
-    你是如何安装 Open-LLM-VTuber 的：
+    你是如何安装 Open Assistant 的：
     
     - [ ]  git clone （源码克隆）
     - [ ]  release zip （发布包）

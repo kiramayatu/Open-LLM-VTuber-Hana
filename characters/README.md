@@ -1,10 +1,10 @@
 # Character Configurations (characters) Directory
 
-This directory is where you store all your custom character configurations. By creating different `.yaml` files here, you can easily manage and switch between multiple AI VTuber personas, voices, and models at runtime.
+This directory is where you store all your custom character configurations. By creating different `.yaml` files here, you can easily manage and switch between multiple AI Assistant personas, voices, and models at runtime.
 
 ## 🚀 How It Works
 
-When you launch Open-LLM-VTuber, the application loads the `conf.yaml` file from the project root as the **base configuration**. Then, when you switch characters from the front-end UI,it **overrides** the base settings with the values from your selected character's `.yaml` file in this `characters` directory.
+When you launch Open Assistant, the application loads the `conf.yaml` file from the project root as the **base configuration**. Then, when you switch characters from the front-end UI,it **overrides** the base settings with the values from your selected character's `.yaml` file in this `characters` directory.
 
 This means:
 **You only need to specify the settings you want to change in your character's configuration file.**

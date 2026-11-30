@@ -23,7 +23,7 @@ permissions:
 env:
   DOCKERFILE: dockerfile
   CONTEXT: .
-  DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'openllmvtuber/open-llm-vtuber' }}
+  DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'openllmvtuber/open-assistant' }}
   GHCR_IMAGE: ${{ vars.GHCR_IMAGE || '' }}
 
 jobs:

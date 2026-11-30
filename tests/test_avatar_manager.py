@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from open_llm_vtuber.avatar_manager import (
+from open_assistant.avatar_manager import (
     detect_model_format_from_entry,
     ingest_avatar_package,
     load_model_dict,
@@ -15,7 +15,7 @@ from open_llm_vtuber.avatar_manager import (
     sanitize_model_name,
     save_character_persona,
 )
-from open_llm_vtuber.live2d_model import Live2dModel
+from open_assistant.live2d_model import Live2dModel
 
 
 class TestAvatarManagerAndSecurity(unittest.TestCase):
@@ -222,13 +222,13 @@ class TestAvatarManagerAndSecurity(unittest.TestCase):
             self.assertNotIn("Character Persona Preset", bundle_js)
 
         service_ctx_py = (
-            root / "src" / "open_llm_vtuber" / "service_context.py"
+            root / "src" / "open_assistant" / "service_context.py"
         ).read_text(encoding="utf-8")
         self.assertIn("[Character & User Identity]", service_ctx_py)
         self.assertIn("Always call and address the user as", service_ctx_py)
 
     def test_security_fixes_avatar_and_chat_history(self):
-        from open_llm_vtuber.chat_history_manager import (
+        from open_assistant.chat_history_manager import (
             _ensure_conf_dir,
             _get_safe_history_path,
             _sanitize_path_component,
@@ -297,7 +297,7 @@ class TestAvatarManagerAndSecurity(unittest.TestCase):
 
         # 4. Verify WebSocket disconnect resource cleanup awaits popped context
         ws_py = (
-            root / "src" / "open_llm_vtuber" / "websocket_handler.py"
+            root / "src" / "open_assistant" / "websocket_handler.py"
         ).read_text(encoding="utf-8")
         disconnect_block = ws_py.split("async def handle_disconnect(")[1].split(
             "async def _cleanup_failed_connection("
@@ -308,7 +308,7 @@ class TestAvatarManagerAndSecurity(unittest.TestCase):
     def test_persist_active_character_to_conf(self):
         import shutil
         from ruamel.yaml import YAML
-        from open_llm_vtuber.avatar_manager import persist_active_character_to_conf
+        from open_assistant.avatar_manager import persist_active_character_to_conf
 
         with tempfile.TemporaryDirectory() as td:
             tmp_conf = Path(td) / "conf.yaml"

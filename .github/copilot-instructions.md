@@ -1,10 +1,10 @@
-# Open-LLM-VTuber AI Coding Assistant: Context & Guidelines
+# Open Assistant AI Coding Assistant: Context & Guidelines
 
 `version: 2025.08.05-1`
 
 ## 1. Core Project Context
 
-  - **Project:** Open-LLM-VTuber, a low-latency voice-based LLM interaction tool.
+  - **Project:** Open Assistant, a low-latency voice-based LLM interaction tool.
   - **Language:** Python >= 3.10
   - **Core Tech Stack:**
       - **Backend:** FastAPI, Pydantic v2, Uvicorn, fully async
@@ -24,7 +24,7 @@ frontend/            # Compiled web frontend artifacts (from git submodule)
 config_templates/
     conf.default.yaml    # Configuration template for English users
     conf.ZH.default.yaml # Configuration template for Chinese users
-src/open_llm_vtuber/ # Project source code
+src/open_assistant/ # Project source code
     config_manager/
         main.py      # Pydantic models for configuration validation
 run_server.py        # Entrypoint to start the application
@@ -33,9 +33,9 @@ conf.yaml            # User's configuration file, generated from a template
 
 ### 1.1. Repository Structure
 
-- Frontend Repository: The frontend is a React application developed in a separate repository: `Open-LLM-VTuber-Web`. Its built artifacts are integrated into the `frontend/` directory of this backend repository via a git submodule.
+- Frontend Repository: The frontend is a React application developed in a separate repository: `Open Assistant-Web`. Its built artifacts are integrated into the `frontend/` directory of this backend repository via a git submodule.
 
-- Documentation Repository: The official documentation site is hosted in the `open-llm-vtuber.github.io` repository. When asked to generate documentation, create Markdown files in the project root. The user will be responsible for migrating them to the documentation site.
+- Documentation Repository: The official documentation site is hosted in the `open-assistant.github.io` repository. When asked to generate documentation, create Markdown files in the project root. The user will be responsible for migrating them to the documentation site.
 
 ### 1.2. Configuration Files
 
@@ -43,7 +43,7 @@ conf.yaml            # User's configuration file, generated from a template
 - `conf.default.yaml`: Template for English-speaking users.
 - `conf.ZH.default.yaml`: Template for Chinese-speaking users.
 - When modifying the configuration structure, both template files MUST be updated accordingly.
-- Configuration is validated on load using the Pydantic models defined in `src/open_llm_vtuber/config_manager/main.py`. Any changes to configuration options must be reflected in these models.
+- Configuration is validated on load using the Pydantic models defined in `src/open_assistant/config_manager/main.py`. Any changes to configuration options must be reflected in these models.
 
 ## 2. Overarching Coding Philosophy
 

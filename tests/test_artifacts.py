@@ -1,6 +1,6 @@
 import tempfile
 from pathlib import Path
-from open_llm_vtuber.artifacts import ArtifactManager, ArtifactType
+from open_assistant.artifacts import ArtifactManager, ArtifactType
 
 
 def test_artifact_has_stable_id_and_serialization():

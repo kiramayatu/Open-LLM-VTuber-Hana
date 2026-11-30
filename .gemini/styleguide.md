@@ -2,7 +2,7 @@ version: 2025.08.04-1-en
 
 # Pull Request Guide & Checklist
 
-Welcome, and thank you for choosing to contribute to the Open-LLM-VTuber project! We are deeply grateful for the effort of every contributor.
+Welcome, and thank you for choosing to contribute to the Open Assistant project! We are deeply grateful for the effort of every contributor.
 
 This guide is designed to help all contributors, maintainers, and even LLMs collaborate effectively, ensuring the project's high quality, maintainability, and long-term health. Please refer to this guide both when submitting a Pull Request (PR) and when reviewing PRs from others.
 
@@ -67,7 +67,7 @@ Before you submit your PR, please confirm each of the following items. This not 
 
 #### B4. Documentation Update
 
-* [ ] **B4.1: Documentation Sync:** If my PR introduces a new feature, a new configuration option, or any change that users need to be aware of, have I updated the relevant documentation in the docs repository (https://github.com/Open-LLM-VTuber/open-llm-vtuber.github.io)? (No exceptions).
+* [ ] **B4.1: Documentation Sync:** If my PR introduces a new feature, a new configuration option, or any change that users need to be aware of, have I updated the relevant documentation in the docs repository (https://github.com/Open Assistant/open-assistant.github.io)? (No exceptions).
 * [ ] **B4.2: Changelog Entry:** (Optional, but recommended) Add a brief entry for your change under the "Unreleased" section in `CHANGELOG.md`.
 
 ### C. Maintainer's Checklist: Reviewing a PR

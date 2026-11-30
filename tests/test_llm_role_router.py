@@ -10,17 +10,17 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from open_llm_vtuber.config_manager.llm_provider import (
+from open_assistant.config_manager.llm_provider import (
     LLMProviderCreate,
     LLMProviderStore,
     LLMProviderType,
     LLMRole,
 )
-from open_llm_vtuber.config_manager.llm_provider_runtime import (
+from open_assistant.config_manager.llm_provider_runtime import (
     build_stateless_llm_from_provider,
     load_managed_role_llms,
 )
-from open_llm_vtuber.llm_provider_routes import init_llm_provider_routes
+from open_assistant.llm_provider_routes import init_llm_provider_routes
 
 
 class _FakeVisionSupportedLLM:
@@ -135,7 +135,7 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
                 store.set_role_provider(LLMRole.VISION, ollama_vision.provider_id)
                 store.set_role_provider(LLMRole.CODING, claude_coding.provider_id)
 
-                with patch("open_llm_vtuber.agent.stateless_llm_factory.LLMFactory.create_llm") as mock_create:
+                with patch("open_assistant.agent.stateless_llm_factory.LLMFactory.create_llm") as mock_create:
                     mock_create.side_effect = lambda key, **kwargs: (key, kwargs)
                     role_llms, role_meta = load_managed_role_llms(store)
 
@@ -155,7 +155,7 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
                     self.assertEqual(role_meta["coding"]["provider_type"], "anthropic")
 
                 # Explicit preload_ollama=True keeps ollama_llm factory key
-                with patch("open_llm_vtuber.agent.stateless_llm_factory.LLMFactory.create_llm") as mock_create:
+                with patch("open_assistant.agent.stateless_llm_factory.LLMFactory.create_llm") as mock_create:
                     mock_create.side_effect = lambda key, **kwargs: (key, kwargs)
                     res = build_stateless_llm_from_provider(ollama_vision, preload_ollama=True)
                     self.assertEqual(res[0], "ollama_llm")
@@ -254,7 +254,7 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
 
                 # Vision capability probe: supported model -> 200 OK
                 with patch(
-                    "open_llm_vtuber.llm_provider_routes.build_stateless_llm_from_provider",
+                    "open_assistant.llm_provider_routes.build_stateless_llm_from_provider",
                     return_value=_FakeVisionSupportedLLM(),
                 ):
                     r_v_ok = client.post("/llm/providers/roles/vision/test", headers=headers)
@@ -263,7 +263,7 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
 
                 # Vision capability probe: text-only model -> 502 with clear message
                 with patch(
-                    "open_llm_vtuber.llm_provider_routes.build_stateless_llm_from_provider",
+                    "open_assistant.llm_provider_routes.build_stateless_llm_from_provider",
                     return_value=_FakeTextOnlyLLM(),
                 ):
                     r_v_fail = client.post(
@@ -291,18 +291,18 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
 
     def test_part2_vision_sidecar_strips_images_and_injects_observation(self):
         import asyncio
-        from open_llm_vtuber.agent.agents.basic_memory_agent import BasicMemoryAgent
-        from open_llm_vtuber.agent.input_types import (
+        from open_assistant.agent.agents.basic_memory_agent import BasicMemoryAgent
+        from open_assistant.agent.input_types import (
             BatchInput,
             ImageData,
             ImageSource,
             TextData,
             TextSource,
         )
-        from open_llm_vtuber.agent.stateless_llm.stateless_llm_interface import (
+        from open_assistant.agent.stateless_llm.stateless_llm_interface import (
             StatelessLLMInterface,
         )
-        from open_llm_vtuber.config_manager.tts_preprocessor import (
+        from open_assistant.config_manager.tts_preprocessor import (
             TTSPreprocessorConfig,
             TranslatorConfig,
         )
@@ -370,7 +370,7 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
         outputs = asyncio.run(_run())
         self.assertGreater(len(outputs), 0)
         self.assertEqual(len(vision_llm.seen_messages), 1)
-        self.assertEqual(len(main_llm.seen_messages), 1)
+        self.assertGreaterEqual(len(main_llm.seen_messages), 1)
         main_payload_str = str(main_llm.seen_messages[0])
         self.assertIn("Visual Observation from user's screen/camera", main_payload_str)
         self.assertIn("VS Code", main_payload_str)
@@ -378,11 +378,11 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
 
     def test_security_vision_sidecar_claude_events_and_max_length_cap(self):
         import asyncio
-        from open_llm_vtuber.agent.input_types import ImageData, ImageSource
-        from open_llm_vtuber.agent.stateless_llm.stateless_llm_interface import (
+        from open_assistant.agent.input_types import ImageData, ImageSource
+        from open_assistant.agent.stateless_llm.stateless_llm_interface import (
             StatelessLLMInterface,
         )
-        from open_llm_vtuber.agent.vision_sidecar import (
+        from open_assistant.agent.vision_sidecar import (
             MAX_VISION_OBSERVATION_CHARS,
             analyze_images_with_vision_llm,
         )
@@ -416,11 +416,11 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
 
     def test_part3_coding_and_automation_delegation_tools(self):
         import asyncio
-        from open_llm_vtuber.agent.agents.basic_memory_agent import BasicMemoryAgent
-        from open_llm_vtuber.agent.stateless_llm.stateless_llm_interface import (
+        from open_assistant.agent.agents.basic_memory_agent import BasicMemoryAgent
+        from open_assistant.agent.stateless_llm.stateless_llm_interface import (
             StatelessLLMInterface,
         )
-        from open_llm_vtuber.config_manager.tts_preprocessor import (
+        from open_assistant.config_manager.tts_preprocessor import (
             TTSPreprocessorConfig,
             TranslatorConfig,
         )

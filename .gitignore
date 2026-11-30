@@ -37,7 +37,7 @@ conda
 .env.*
 !.env.example
 api_keys.py
-src/open_llm_vtuber/llm/user_credentials.json
+src/open_assistant/llm/user_credentials.json
 .llm_provider_secret.key
 *.key
 *.pem
@@ -50,6 +50,8 @@ memory.db.bk
 .llm_providers.sqlite3-*
 .tts_providers.sqlite3
 .tts_providers.sqlite3-*
+.mcp_servers.sqlite3
+.mcp_servers.sqlite3-*
 .workspaces.sqlite3
 .workspaces.sqlite3-*
 .assistant_knowledge.sqlite3
@@ -66,10 +68,10 @@ logs/*
 
 # Cache and models
 cache/*
-src/open_llm_vtuber/tts/asset
-src/open_llm_vtuber/tts/config
-src/open_llm_vtuber/asr/models*
-!src/open_llm_vtuber/asr/models/silero_vad.onnx
+src/open_assistant/tts/asset
+src/open_assistant/tts/config
+src/open_assistant/asr/models*
+!src/open_assistant/asr/models/silero_vad.onnx
 asset
 models/*
 !models/piper_voice
@@ -106,6 +108,7 @@ graphify-out/
 generated_files/
 certs/
 data/
+n8n_data/
 .cache/
 *.bak
 *.swp
