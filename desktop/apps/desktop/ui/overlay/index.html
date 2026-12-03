@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open Anime Assistant Companion</title>
+    <link rel="stylesheet" href="overlay.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <div id="pet-anchor" class="interactive" data-theme="glass">
+        <!-- Interactive Bubble Chat anchored above the pet -->
+        <section id="bubble" class="bubble hidden" aria-label="Companion Bubble Chat">
+          <header class="bubble-header">
+            <div class="bubble-title">
+              <span id="conn-dot" class="dot offline" title="Disconnected"></span>
+              <span>Hana Companion</span>
+              <span id="stealth-badge" class="stealth-badge hidden" title="Stealth Mode Armed">Stealth</span>
+            </div>
+            <div class="bubble-actions">
+              <button id="btn-studio" class="icon-btn" title="Open Full Studio">□</button>
+              <button id="btn-reset" class="icon-btn" title="New / Reset Chat">↻</button>
+              <button id="btn-settings" class="icon-btn" title="Desktop Settings">⚙</button>
+              <button id="btn-close" class="icon-btn" title="Close Bubble">×</button>
+            </div>
+          </header>
+
+          <div id="bubble-messages" class="bubble-messages">
+            <div class="msg assistant">
+              Hi! Click me anytime to chat, drag me around your desktop, or type <code>/help</code> for commands.
+            </div>
+          </div>
+
+          <form id="bubble-form" class="bubble-input-row" autocomplete="off">
+            <button type="button" id="btn-screen" class="tool-btn" title="Capture Screen & Ask Hana (/screen)">📷</button>
+            <button type="button" id="btn-attach" class="tool-btn" title="Open Workspace / Attach">📎</button>
+            <button type="button" id="btn-voice" class="tool-btn" title="Voice / Mic (Full Studio)">🎤</button>
+            <input
+              id="bubble-input"
+              type="text"
+              placeholder="Type a message, or / for commands..."
+            />
+            <button type="submit" id="btn-send" class="send-btn">Send</button>
+          </form>
+          <div class="bubble-tail"></div>
+        </section>
+
+        <!-- 2D Chibi Sprite Pet Canvas, Custom Sprite Img, or Compact Live2D / VRM Frame -->
+        <div id="pet-hitbox" title="Left-click to poke • Drag to move • Right-click for Bubble Chat">
+          <canvas id="pet-canvas" width="112" height="112"></canvas>
+          <img id="custom-sprite" class="custom-sprite hidden" draggable="false" alt="Companion Sprite" />
+          <iframe
+            id="live2d-frame"
+            class="live2d-frame hidden"
+            title="Live2D / VRM Companion"
+            allow="microphone; autoplay"
+          ></iframe>
+        </div>
+
+        <!-- Quick Context Menu -->
+        <div id="ctx-menu" class="ctx-menu hidden">
+          <button data-act="bubble">Toggle Bubble Chat</button>
+          <button data-act="studio">Open Full Studio</button>
+          <button data-act="walk">Toggle Walk Mode</button>
+          <button data-act="settings">Desktop Settings…</button>
+          <hr />
+          <button data-act="quit" class="danger">Quit Companion</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="overlay.js"></script>
+  </body>
+</html>
+

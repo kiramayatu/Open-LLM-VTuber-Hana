@@ -34,6 +34,10 @@ Open `http://127.0.0.1:5678` in your browser and create your local owner account
    - Paste the URL (and optional Bearer header if you enabled auth in n8n).
    - Click **`Test & Discover Tools`** and check the tools you want to allow (e.g. `create_event`, `get_events`).
 
+> **Want the assistant to delete or move reminders too?** Attach **Google Calendar Tool → `Delete an event`** (and/or `Update an event`) to the same MCP Server Trigger, set **Event ID** to *"Let the model define this parameter"* (✨), and for **Update an event** also click **Update Fields → `+ Add Field`** to add **Start**, **End** (and optionally **Summary**) with ✨ enabled on each. Save the workflow, then tick the new tools in **Test & Tools**. The assistant first finds the event ID with `Get many events`, then deletes/updates it.
+>
+> **n8n running in Docker but the assistant running on the host?** n8n reaches the host through `host.docker.internal`. On Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the n8n service. If you use the built-in `--https` self-signed cert, enable **Ignore SSL Issues** in the HTTP Request node.
+
 ---
 
 ## Step 4: Workflow B — Proactive Spoken Reminders (`POST /api/proactive/speak`)

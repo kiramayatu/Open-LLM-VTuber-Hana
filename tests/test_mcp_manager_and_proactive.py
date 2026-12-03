@@ -384,6 +384,91 @@ class TestProactiveSpeakWebhookPart3(unittest.TestCase):
         end = b1.find("function SettingUI(", idx)
         self.assertNotIn("getApiKey()", b1[idx:end])
 
+    def test_clock_and_tool_rules_lists_active_external_tools(self) -> None:
+        from open_assistant.agent.agents.basic_memory_agent import BasicMemoryAgent
+
+        tools = [
+            {"type": "function", "function": {"name": "artifact_create_file"}},
+            {"type": "function", "function": {"name": "Create_an_event_in_Google_Calendar"}},
+        ]
+        note = BasicMemoryAgent._build_clock_and_tool_rules(tools)
+        self.assertIn("Create_an_event_in_Google_Calendar", note)
+        self.assertNotIn("Active external/MCP tools: artifact_create_file", note)
+        self.assertIn("You MUST call the appropriate external/MCP tool directly", note)
+
+    def test_service_context_load_cache_preserves_mcp_tools(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+        from open_assistant.service_context import ServiceContext
+
+        ctx = ServiceContext()
+        sentinel_tm = object()
+        sentinel_client = object()
+        dummy_char = SimpleNamespace(
+            agent_config=SimpleNamespace(
+                agent_settings=SimpleNamespace(
+                    basic_memory_agent=SimpleNamespace(
+                        use_mcpp=False,
+                        mcp_enabled_servers=[],
+                        mcp_allowed_tools=[],
+                    )
+                )
+            )
+        )
+        asyncio.run(
+            ctx.load_cache(
+                config=SimpleNamespace(),
+                system_config=SimpleNamespace(),
+                character_config=dummy_char,
+                live2d_model=None,
+                asr_engine=None,
+                tts_engine=None,
+                vad_engine=None,
+                agent_engine=None,
+                translate_engine=None,
+                tool_manager=sentinel_tm,
+                mcp_client=sentinel_client,
+                mcp_prompt="calendar prompt",
+            )
+        )
+        self.assertIs(ctx.tool_manager, sentinel_tm)
+        self.assertIs(ctx.mcp_client, sentinel_client)
+        self.assertEqual(ctx.mcp_prompt, "calendar prompt")
+
+    def test_turn_tool_directive_triggers_on_calendar_keywords(self) -> None:
+        from open_assistant.agent.agents.basic_memory_agent import BasicMemoryAgent
+
+        tools = [
+            {"type": "function", "function": {"name": "Get_many_events_in_Google_Calendar"}},
+            {"type": "function", "function": {"name": "Delete_an_event_in_Google_Calendar"}},
+            {"type": "function", "function": {"name": "Create_an_event_in_Google_Calendar"}},
+        ]
+        d_del = BasicMemoryAgent._build_turn_tool_directive(
+            [{"role": "user", "content": "can you delete the test event at 20:00?"}],
+            tools,
+        )
+        self.assertIn("MANDATORY ACTION", d_del)
+        self.assertIn("Get_many_events_in_Google_Calendar", d_del)
+
+        d_add = BasicMemoryAgent._build_turn_tool_directive(
+            [{"role": "user", "content": "add reminder to my calendar for 18:00"}],
+            tools,
+        )
+        self.assertIn("Create_an_event_in_Google_Calendar", d_add)
+
+        d_chat = BasicMemoryAgent._build_turn_tool_directive(
+            [{"role": "user", "content": "how is the weather today?"}],
+            tools,
+        )
+        self.assertEqual(d_chat, "")
+
+        _, forced_add, narrowed_add = BasicMemoryAgent._detect_forced_calendar_tool(
+            [{"role": "user", "content": "create reminder, i have meeting tomorrow at 10:00 am"}],
+            tools,
+        )
+        self.assertEqual(forced_add, "Create_an_event_in_Google_Calendar")
+        self.assertEqual(narrowed_add, {"Create_an_event_in_Google_Calendar"})
+
 
 if __name__ == "__main__":
     unittest.main()

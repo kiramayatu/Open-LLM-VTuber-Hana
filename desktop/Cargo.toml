@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/oa-settings",
+    "crates/oa-pet",
+    "crates/oa-client",
+    "crates/oa-os",
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+directories = "5"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+oa-settings = { path = "crates/oa-settings" }
+oa-pet = { path = "crates/oa-pet" }
+oa-client = { path = "crates/oa-client" }
+oa-os = { path = "crates/oa-os" }
+

@@ -368,6 +368,170 @@ class BasicMemoryAgent(AgentInterface):
 
         return messages
 
+    @staticmethod
+    def _build_clock_and_tool_rules(tools: Optional[List[Dict[str, Any]]] = None) -> str:
+        """Build a turn-fresh local clock and external-tool enforcement note."""
+        from datetime import datetime as _dt
+
+        _now = _dt.now().astimezone()
+        _tz_iso = _now.strftime("%z")
+        if len(_tz_iso) == 5:
+            _tz_iso = f"{_tz_iso[:3]}:{_tz_iso[3:]}"
+        _tz_name = _now.tzname() or _tz_iso
+
+        ext_names: list[str] = []
+        for tool in tools or []:
+            name = tool.get("function", {}).get("name") or tool.get("name") or ""
+            if name and not name.startswith("artifact_"):
+                ext_names.append(name)
+
+        ext_note = (
+            f"Active external/MCP tools: {', '.join(ext_names)}. "
+            "You MUST call the appropriate external/MCP tool directly when asked to schedule, check, update, or delete calendar events or perform external actions—NEVER claim you cannot do it or substitute artifact_create_file. "
+            "If an update or delete tool requires an ID (such as Event_ID), NEVER ask the user for the ID—call the search/list tool (e.g. Get_many_events_in_Google_Calendar) first to look up the event ID yourself (always use Limit>=20, NEVER Limit=1, so overlapping events aren't missed), then call the update/delete tool."
+            if ext_names
+            else "NEVER use artifact_create_file to fake or simulate external actions (like Google Calendar events, reminders, or searches)."
+        )
+        return (
+            f"\n\n[Clock & Tool Rules] Current local date & time: {_now.strftime('%A, %Y-%m-%d %H:%M:%S')} ({_tz_name}, {_tz_iso}). "
+            f"1) For ANY scheduling/calendar tool calls, ALWAYS use {_now.strftime('%Y-%m-%d')} for 'today' "
+            f"and timezone offset {_tz_iso} (never guess 2023/2024 dates or UTC/America/New_York). "
+            f"2) {ext_note}"
+        )
+
+    @staticmethod
+    def _extract_last_user_text(messages: List[Dict[str, Any]]) -> str:
+        """Return plain text of the latest user message in messages."""
+        for msg in reversed(messages):
+            if msg.get("role") != "user":
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                parts = [
+                    str(p.get("text", ""))
+                    for p in content
+                    if isinstance(p, dict) and p.get("type") == "text"
+                ]
+                return " ".join(parts)
+        return ""
+
+    @classmethod
+    def _detect_forced_calendar_tool(
+        cls,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> tuple[str, Optional[str], Optional[set[str]]]:
+        """Return (directive_text, forced_tool_name, narrowed_tool_names) for calendar trigger words."""
+        user_text = cls._extract_last_user_text(messages).strip()
+        if not user_text or user_text.startswith("[Proactive Reminder"):
+            return ("", None, None)
+
+        tool_names = {
+            (t.get("function", {}).get("name") or t.get("name") or "")
+            for t in (tools or [])
+        }
+        has_get = "Get_many_events_in_Google_Calendar" in tool_names
+        has_create = "Create_an_event_in_Google_Calendar" in tool_names
+        has_update = "Update_an_event_in_Google_Calendar" in tool_names
+        has_delete = "Delete_an_event_in_Google_Calendar" in tool_names
+        if not (has_get or has_create or has_update or has_delete):
+            return ("", None, None)
+
+        lowered = user_text.lower()
+        cal_nouns = (
+            "calendar",
+            "event",
+            "meeting",
+            "appointment",
+            "reminder",
+            "schedule",
+        )
+        if not any(noun in lowered for noun in cal_nouns):
+            return ("", None, None)
+
+        if (has_delete or has_update) and any(
+            v in lowered
+            for v in (
+                "delete",
+                "remove",
+                "cancel",
+                "update",
+                "reschedule",
+                "move",
+                "change",
+                "delay",
+                "postpone",
+            )
+        ):
+            lookup_hint = (
+                "call Get_many_events_in_Google_Calendar NOW to fetch the Event_ID yourself, then "
+                if has_get
+                else ""
+            )
+            forced = (
+                "Get_many_events_in_Google_Calendar"
+                if has_get
+                else (
+                    "Delete_an_event_in_Google_Calendar"
+                    if has_delete
+                    else "Update_an_event_in_Google_Calendar"
+                )
+            )
+            narrowed = {
+                t
+                for t in (
+                    "Get_many_events_in_Google_Calendar",
+                    "Delete_an_event_in_Google_Calendar",
+                    "Update_an_event_in_Google_Calendar",
+                )
+                if t in tool_names
+            }
+            return (
+                "[MANDATORY ACTION] The user asked to modify or delete a calendar event. "
+                "IGNORE any earlier conversation claim that you lack Event_IDs or cannot do this. "
+                f"You MUST {lookup_hint}call the delete/update calendar tool immediately. "
+                "Do NOT ask the user for Event_ID.",
+                forced,
+                narrowed,
+            )
+
+        if has_create and any(
+            v in lowered for v in ("add", "create", "schedule", "remind", "book", "set")
+        ):
+            return (
+                "[MANDATORY ACTION] The user asked to add/schedule a calendar event or reminder. "
+                "IGNORE any earlier refusal in chat history. "
+                "You MUST call Create_an_event_in_Google_Calendar NOW. "
+                "Do NOT claim you cannot set reminders and do NOT use artifact_create_file.",
+                "Create_an_event_in_Google_Calendar",
+                {"Create_an_event_in_Google_Calendar"},
+            )
+
+        if has_get and any(
+            v in lowered
+            for v in ("check", "list", "show", "what", "do i have", "any ", "agenda")
+        ):
+            return (
+                "[MANDATORY ACTION] The user is asking about their calendar schedule. "
+                "You MUST call Get_many_events_in_Google_Calendar NOW to check real events.",
+                "Get_many_events_in_Google_Calendar",
+                {"Get_many_events_in_Google_Calendar"},
+            )
+
+        return ("", None, None)
+
+    @classmethod
+    def _build_turn_tool_directive(
+        cls,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """Return a mandatory turn-only tool directive when trigger words match."""
+        directive, _, _ = cls._detect_forced_calendar_tool(messages, tools)
+        return directive
+
     async def _claude_tool_interaction_loop(
         self,
         initial_messages: List[Dict[str, Any]],
@@ -378,9 +542,13 @@ class BasicMemoryAgent(AgentInterface):
         current_turn_text = ""
         pending_tool_calls = []
         current_assistant_message_content = []
+        directive = self._build_turn_tool_directive(messages, tools)
+        system_prompt = f"{self._system}{self._build_clock_and_tool_rules(tools)}"
+        if directive:
+            system_prompt = f"{system_prompt}\n\n{directive}"
 
         while True:
-            stream = self._llm.chat_completion(messages, self._system, tools=tools)
+            stream = self._llm.chat_completion(messages, system_prompt, tools=tools)
             pending_tool_calls.clear()
             current_assistant_message_content.clear()
 
@@ -490,27 +658,64 @@ class BasicMemoryAgent(AgentInterface):
         messages = initial_messages.copy()
         current_turn_text = ""
         pending_tool_calls: Union[List[ToolCallObject], List[Dict[str, Any]]] = []
-        current_system_prompt = self._system
+        base_system = f"{self._system}{self._build_clock_and_tool_rules(tools)}"
+        directive, forced_tool_name, narrowed_tool_names = (
+            self._detect_forced_calendar_tool(messages, tools)
+        )
+        if directive:
+            messages.append({"role": "system", "content": directive})
+        current_system_prompt = base_system
+        forced_tool_pending = bool(forced_tool_name)
+        forced_retry_count = 0
 
         while True:
+            tool_choice_for_api = None
             if self.prompt_mode_flag:
                 if self._mcp_prompt_string:
                     current_system_prompt = (
-                        f"{self._system}\n\n{self._mcp_prompt_string}"
+                        f"{base_system}\n\n{self._mcp_prompt_string}"
                     )
                 else:
                     logger.warning("Prompt mode active but mcp_prompt_string is empty!")
-                    current_system_prompt = self._system
+                    current_system_prompt = base_system
                 tools_for_api = None
             else:
-                current_system_prompt = self._system
-                tools_for_api = tools
+                current_system_prompt = base_system
+                if forced_tool_pending and narrowed_tool_names:
+                    narrowed = [
+                        t
+                        for t in tools
+                        if (t.get("function", {}).get("name") or t.get("name"))
+                        in narrowed_tool_names
+                    ]
+                    tools_for_api = narrowed or tools
+                    tool_choice_for_api = {
+                        "type": "function",
+                        "function": {"name": forced_tool_name},
+                    }
+                else:
+                    tools_for_api = tools
 
-            stream = self._llm.chat_completion(
-                messages, current_system_prompt, tools=tools_for_api
-            )
+            if tool_choice_for_api is not None:
+                try:
+                    stream = self._llm.chat_completion(
+                        messages,
+                        current_system_prompt,
+                        tools=tools_for_api,
+                        tool_choice=tool_choice_for_api,
+                    )
+                except TypeError:
+                    stream = self._llm.chat_completion(
+                        messages, current_system_prompt, tools=tools_for_api
+                    )
+            else:
+                stream = self._llm.chat_completion(
+                    messages, current_system_prompt, tools=tools_for_api
+                )
             pending_tool_calls.clear()
             current_turn_text = ""
+            buffered_chunks: List[str] = []
+            buffer_text_for_forced = forced_tool_pending and not self.prompt_mode_flag
             assistant_message_for_api = None
             detected_prompt_json = None
             goto_next_while_iteration = False
@@ -541,7 +746,10 @@ class BasicMemoryAgent(AgentInterface):
                 else:
                     if isinstance(event, str):
                         current_turn_text += event
-                        yield event
+                        if buffer_text_for_forced:
+                            buffered_chunks.append(event)
+                        else:
+                            yield event
                     elif isinstance(event, list) and all(
                         isinstance(tc, ToolCallObject) for tc in event
                     ):
@@ -621,6 +829,7 @@ class BasicMemoryAgent(AgentInterface):
                 continue
 
             elif pending_tool_calls and assistant_message_for_api:
+                forced_tool_pending = False
                 messages.append(assistant_message_for_api)
                 if current_turn_text:
                     self._add_message(current_turn_text, "assistant")
@@ -655,6 +864,25 @@ class BasicMemoryAgent(AgentInterface):
                 continue
 
             else:
+                if buffer_text_for_forced and forced_retry_count < 1:
+                    forced_retry_count += 1
+                    logger.warning(
+                        f"Model returned text without calling required tool '{forced_tool_name}'; discarding hallucinated reply and retrying."
+                    )
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                f"ERROR: You replied with text without calling {forced_tool_name}. "
+                                f"You MUST emit a tool call to {forced_tool_name} right now. "
+                                "Do NOT claim the action is done until the tool has actually executed."
+                            ),
+                        }
+                    )
+                    continue
+                if buffer_text_for_forced and buffered_chunks:
+                    for chunk in buffered_chunks:
+                        yield chunk
                 if current_turn_text:
                     self._add_message(current_turn_text, "assistant")
                 return

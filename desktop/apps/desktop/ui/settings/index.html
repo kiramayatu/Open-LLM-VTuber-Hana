@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open Anime Assistant — Desktop Settings</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="brand">Hana Desktop</div>
+        <nav class="tabs">
+          <button class="tab active" data-tab="connection">Connection</button>
+          <button class="tab" data-tab="companion">Companion &amp; Pet</button>
+          <button class="tab" data-tab="animations">Animations</button>
+          <button class="tab" data-tab="bubble">Bubble Chat</button>
+          <button class="tab" data-tab="screen">Screen Read (Cron)</button>
+          <button class="tab" data-tab="stealth">Stealth &amp; Privacy</button>
+          <button class="tab" data-tab="hotkeys">Hotkeys &amp; System</button>
+        </nav>
+        <div class="sidebar-footer">
+          <button id="btn-open-studio" class="secondary-btn">Open Web App in Browser ↗</button>
+        </div>
+      </aside>
+
+      <main class="content">
+        <section class="panel active" id="tab-connection">
+          <h2>Server Connection</h2>
+          <label>
+            Backend Server URL
+            <input id="serverUrl" type="text" placeholder="http://127.0.0.1:12393" />
+          </label>
+          <label>
+            API Key (stored locally with 0600 permissions)
+            <input id="apiKey" type="password" placeholder="Leave blank if server api_key is empty" />
+          </label>
+          <label class="row">
+            <input id="acceptSelfSignedTls" type="checkbox" />
+            Accept self-signed HTTPS certificates (for LAN <code>--https</code>)
+          </label>
+          <label class="row">
+            <input id="autoStartBackend" type="checkbox" />
+            Auto-start local Python server on launch
+          </label>
+          <div class="actions-inline">
+            <button id="btn-test-conn" class="secondary-btn" type="button">Test Connection</button>
+            <span id="test-status" class="status-text"></span>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-companion">
+          <h2>Companion &amp; 2D Chibi Pet</h2>
+          <label>
+            Avatar Mode
+            <select id="avatarMode">
+              <option value="chibi_sprite">2D Chibi Sprite Pet (Lowest RAM/CPU)</option>
+              <option value="compact_live2d">Compact Live2D / VRM (280×320)</option>
+              <option value="full_live2d">Full Live2D / VRM (380×440)</option>
+            </select>
+          </label>
+          <label>
+            Built-in Chibi Style (when no custom Idle sprite is set)
+            <select id="spritePack">
+              <option value="default-chibi">Hana Witch Hat (Orange / Pink)</option>
+              <option value="pink-chibi">Starlight Pink Chibi (Pink / Purple)</option>
+              <option value="neko-chibi">Midnight Neko Chibi (Dark / Sky)</option>
+            </select>
+          </label>
+          <label class="row">
+            <input id="walkEnabled" type="checkbox" />
+            Walk / roam around the bottom desktop area
+          </label>
+          <label class="row">
+            <input id="pauseOnHover" type="checkbox" />
+            Pause walking when hovering mouse over companion
+          </label>
+          <label class="row">
+            <input id="startVisible" type="checkbox" />
+            Show companion automatically on startup
+          </label>
+          <label class="row">
+            <input id="voiceReactions" type="checkbox" />
+            Voice reactions when touched, grabbed, or dropped
+          </label>
+          <label>
+            Sprite Size (<span id="spriteSizeVal">192</span> px)
+            <input id="spriteSize" type="range" min="112" max="360" step="8" />
+          </label>
+          <label>
+            Walk Speed (<span id="walkSpeedVal">55</span> px/s)
+            <input id="walkSpeed" type="range" min="15" max="180" step="5" />
+          </label>
+          <label>
+            Opacity (<span id="opacityVal">100</span>%)
+            <input id="opacity" type="range" min="30" max="100" step="5" />
+          </label>
+          <label>
+            Sleep When AFK After (seconds, 0 = off)
+            <input id="afkSleepSecs" type="number" min="0" max="3600" step="10" />
+          </label>
+        </section>
+
+        <section class="panel" id="tab-animations">
+          <div class="anim-header">
+            <div>
+              <h2>Sprite Animations</h2>
+              <p class="hint">Assign animated WebP, GIF, or PNG sprites for each state. Changes apply immediately.</p>
+            </div>
+            <span id="anim-summary-pill" class="anim-summary-pill">0 / 5 active</span>
+          </div>
+          <div id="sprite-grid" class="sprite-grid"></div>
+        </section>
+
+        <section class="panel" id="tab-bubble">
+          <h2>Interactive Bubble Chat</h2>
+          <label>
+            Bubble Theme
+            <select id="bubbleTheme">
+              <option value="glass">Glass (Pink / Light)</option>
+              <option value="dark">Dark</option>
+              <option value="light">Solid Light</option>
+            </select>
+          </label>
+          <label>
+            Font Size (px)
+            <input id="bubbleFontSize" type="number" min="11" max="22" />
+          </label>
+          <label class="row">
+            <input id="autoOpenOnReminder" type="checkbox" />
+            Auto-open Bubble Chat when proactive calendar reminders arrive
+          </label>
+          <label>
+            Auto-dismiss after (seconds, 0 = stay open)
+            <input id="autoDismissSecs" type="number" min="0" max="300" />
+          </label>
+        </section>
+
+        <section class="panel" id="tab-screen">
+          <h2>Screen Reading (Cron / On-Demand — Phase 3)</h2>
+          <p class="hint">
+            Disabled by default to keep CPU &amp; LLM usage near zero. On-demand capture works anytime via hotkey or Bubble Chat.
+          </p>
+          <label class="row">
+            <input id="cronEnabled" type="checkbox" />
+            Enable scheduled screen reading
+          </label>
+          <label>
+            Interval (minutes)
+            <input id="intervalMinutes" type="number" min="1" max="240" />
+          </label>
+          <label>
+            Optional Cron Expression (overrides interval if set)
+            <input id="cronExpression" type="text" placeholder="e.g. */15 * * * *" />
+          </label>
+          <label class="row">
+            <input id="skipIfUnchanged" type="checkbox" />
+            Skip Vision LLM call when screen content hasn't changed
+          </label>
+          <label class="row">
+            <input id="windowTitleOnly" type="checkbox" />
+            Lightweight mode: send active window title only (no screenshot pixels)
+          </label>
+          <label>
+            Max Capture Resolution (px)
+            <input id="maxResolution" type="number" min="640" max="2560" step="160" />
+          </label>
+        </section>
+
+        <section class="panel" id="tab-stealth">
+          <h2>Stealth &amp; Privacy (Timed — Phase 4)</h2>
+          <p class="hint">
+            Stealth Mode is OFF by default and automatically turns off after the configured duration so it never wastes background resources.
+          </p>
+          <label class="row">
+            <input id="stealthEnabled" type="checkbox" />
+            Arm Stealth Mode now
+          </label>
+          <label>
+            Auto-off Duration (minutes, 0 = manual off)
+            <input id="stealthDuration" type="number" min="0" max="480" />
+          </label>
+          <label class="row">
+            <input id="meetingAutoHide" type="checkbox" />
+            Linux Meeting Auto-Hide (only polls while Stealth is armed)
+          </label>
+          <div class="actions-inline">
+            <button id="btn-stealth-arm" class="secondary-btn" type="button">Arm Stealth Now</button>
+            <button id="btn-stealth-disarm" class="secondary-btn" type="button">Disarm</button>
+            <span id="stealth-live-status" class="status-text"></span>
+          </div>
+          <div class="actions-inline">
+            <button id="btn-copy-hyprland" class="secondary-btn" type="button">Copy Hyprland noscreenshare Rule</button>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-hotkeys">
+          <h2>Hotkeys &amp; System</h2>
+          <label>
+            Toggle Bubble Chat
+            <input id="hkToggleBubble" type="text" />
+          </label>
+          <label>
+            Capture Screen &amp; Ask
+            <input id="hkCaptureScreen" type="text" />
+          </label>
+          <label>
+            Push-to-Talk
+            <input id="hkPushToTalk" type="text" />
+          </label>
+          <label>
+            Stealth Boss Key (Instant Hide / Restore)
+            <input id="hkBossKey" type="text" />
+          </label>
+          <label class="row">
+            <input id="launchAtLogin" type="checkbox" />
+            Launch Open Anime Assistant Desktop at login
+          </label>
+        </section>
+
+        <footer class="footer-bar">
+          <span id="save-status" class="status-text"></span>
+          <button id="btn-save" class="primary-btn" type="button">Save Settings</button>
+        </footer>
+      </main>
+    </div>
+
+    <script src="settings.js"></script>
+  </body>
+</html>
+

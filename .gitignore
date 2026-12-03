@@ -109,6 +109,13 @@ generated_files/
 certs/
 data/
 n8n_data/
+desktop/target/
+desktop/assets/sprites/frames/
+desktop/assets/sprites/*_512.png
+desktop/assets/sprites/walk_base_512.png
+desktop/assets/sprites/*.gif
+*.deb
+*.AppImage
 .cache/
 *.bak
 *.swp

@@ -210,9 +210,14 @@ def init_client_ws_route(default_context_cache: ServiceContext) -> APIRouter:
             logger.warning("WebSocket authentication timed out")
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
+        except WebSocketDisconnect:
+            return
         except Exception as e:
             logger.error(f"Error during WebSocket authentication: {e}")
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            try:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            except Exception:
+                pass
             return
 
         client_uid = str(uuid4())
@@ -703,7 +708,11 @@ def init_artifact_download_routes(default_context_cache: ServiceContext) -> APIR
         workspace_manager, artifact_manager = _artifact_managers()
         try:
             if workspace_id == "default":
-                existing = workspace_manager.list()
+                existing = sorted(
+                    workspace_manager.list(),
+                    key=lambda w: str(w.created_at or ""),
+                    reverse=True,
+                )
                 ws = existing[0] if existing else workspace_manager.create(name="Documents & Manga")
             else:
                 ws = workspace_manager.require(workspace_id)
@@ -2119,5 +2128,137 @@ def init_webtool_routes(default_context_cache: ServiceContext) -> APIRouter:
             await websocket.close()
         finally:
             tts_connections = max(0, tts_connections - 1)
+
+    @router.post("/api/tts/reaction")
+    async def synthesize_reaction_tts(
+        request: Request,
+        auth: HTTPAuthorizationCredentials = Depends(security),
+    ):
+        """Synthesize (and disk-cache) a short desktop companion voice reaction via the active TTS engine."""
+        expected_api_key = _normalize_api_key(default_context_cache.system_config.api_key)
+        if expected_api_key:
+            provided = _normalize_api_key(auth.credentials if auth else None)
+            if not auth or not secrets.compare_digest(provided, expected_api_key):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or Missing API Key",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+        if not default_context_cache.tts_engine:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="TTS engine is not initialized",
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+        text = str((body or {}).get("text", "")).strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Missing 'text'")
+        if len(text) > 180:
+            text = text[:180]
+
+        import hashlib
+        import shutil
+        from fastapi.responses import FileResponse
+
+        translator = getattr(default_context_cache, "translate_engine", None)
+        trans_cfg = getattr(
+            getattr(default_context_cache.character_config, "tts_preprocessor_config", None),
+            "translator_config",
+            None,
+        )
+        translate_enabled = bool(translator and getattr(trans_cfg, "translate_audio", False))
+        tts_model_tag = str(
+            getattr(default_context_cache.character_config.tts_config, "tts_model", "default")
+        )
+        tts_lang = str(
+            getattr(default_context_cache.tts_engine, "language", "")
+            or getattr(
+                getattr(default_context_cache.character_config.tts_config, "hana_tts", None),
+                "language",
+                "",
+            )
+            or ""
+        )
+        target_lang_tag = str(getattr(translator, "target_lang", "") or tts_lang)
+
+        # Check disk cache BEFORE calling translator/TTS so replays take <5ms!
+        cache_key = hashlib.sha256(
+            f"{tts_model_tag}::{target_lang_tag}::{int(translate_enabled)}::{text}".encode("utf-8")
+        ).hexdigest()[:20]
+        cache_dir = os.path.join("cache", "reactions")
+        os.makedirs(cache_dir, exist_ok=True)
+
+        for ext, mime in ((".wav", "audio/wav"), (".mp3", "audio/mpeg"), (".ogg", "audio/ogg")):
+            cached = os.path.join(cache_dir, f"{cache_key}{ext}")
+            if os.path.isfile(cached) and os.path.getsize(cached) > 128:
+                return FileResponse(cached, media_type=mime)
+
+        # Expressive native Japanese anime lines for built-in desktop companion reactions
+        # (checked BEFORE LibreTranslate so formal MT never turns casual slang like "Poke, poke!" into "お問い合わせ")
+        jp_map = {
+            "Hehe, hey! That tickles!": "えへへっ、くすぐったいよ〜！",
+            "Eek! You surprised me!": "ひゃっ！びっくりしたぁ…！",
+            "Poke, poke! Do you need something?": "もうっ、つんつんしないでよ〜！なあに？",
+            "I'm right here, you know!": "えへへ、ちゃんとここにいるよ〜？",
+            "Hey! That really tickles me!": "ちょっとぉ！ほんとにくすぐったいよ〜！",
+            "Hey! Please stop touching me like that!": "もうっ！あんまり触らないでよ〜！",
+            "Stop poking me, that tickles way too much!": "やめてってばぁ！くすぐったすぎるよ〜！",
+            "Okay, okay! You got my attention, please stop poking me!": "わかったわかった！ちゃんと聞いてるから、もうつつかないでよ〜！",
+            "Whoa! Hey, put me down!": "わわわっ！ちょ、降ろしてよ〜！",
+            "Eek! Why are you picking me up?!": "きゃあっ！なんで急に持ち上げるのぉ！？",
+            "Careful! I'm dangling up here!": "うわぁっ、ぶらぶらして落ちちゃうよ〜！",
+            "Where are you taking me?!": "えっ、ちょっとどこに連れていくのぉ！？",
+            "Whoa, oof! That was a bumpy landing!": "うわっ、おっとっと…！びっくりしたぁ。",
+            "Kyaa! Don't just drop me like that!": "きゃあっ！急に離さないでよ〜！",
+            "Phew, safe landing!": "ふぅ〜…びっくりしたけど、無事着地できたよ！",
+            "Hey! Be gentler when you put me down!": "もうっ、もっと優しく降ろしてよ〜！",
+        }
+
+        wants_jp = any(
+            tok in f"{target_lang_tag} {tts_lang}".lower()
+            for tok in ("日本", "ja", "jp", "japanese")
+        )
+        spoken_text = text
+        if wants_jp and text in jp_map:
+            spoken_text = jp_map[text]
+            logger.info(f"Reaction TTS native JP: '{text}' -> '{spoken_text}'")
+        elif translate_enabled:
+            try:
+                translated = await asyncio.to_thread(translator.translate, text)
+                cleaned = str(translated or "").strip()
+                if cleaned and cleaned.lower() != text.strip().lower():
+                    spoken_text = cleaned
+                    logger.info(f"Reaction TTS translated: '{text}' -> '{spoken_text}'")
+            except Exception as te:
+                logger.warning(f"Reaction translate_engine failed ({te}); using original text.")
+
+        try:
+            tmp_name = f"react_{cache_key}_{str(uuid4())[:6]}"
+            audio_path = await default_context_cache.tts_engine.async_generate_audio(
+                text=spoken_text, file_name_no_ext=tmp_name
+            )
+            if not audio_path or not os.path.isfile(audio_path):
+                raise RuntimeError("TTS engine did not produce an audio file")
+
+            _, ext = os.path.splitext(audio_path)
+            ext = ext.lower() if ext else ".wav"
+            cached_dst = os.path.join(cache_dir, f"{cache_key}{ext}")
+            shutil.copyfile(audio_path, cached_dst)
+            try:
+                os.remove(audio_path)
+            except OSError:
+                pass
+
+            mime = "audio/mpeg" if ext == ".mp3" else ("audio/ogg" if ext == ".ogg" else "audio/wav")
+            return FileResponse(cached_dst, media_type=mime)
+        except Exception as e:
+            logger.warning(f"Desktop reaction TTS failed: {e}")
+            raise HTTPException(status_code=500, detail=f"TTS generation failed: {e}")
 
     return router

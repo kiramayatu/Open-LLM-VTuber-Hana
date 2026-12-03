@@ -228,11 +228,21 @@ def init_mcp_routes(
                 "tool_count": 0,
             }
         except Exception as exc:
-            logger.warning(f"MCP test connection failed for '{srv.name}': {exc}")
+            root = exc.__cause__ or exc
+            logger.warning(f"MCP test connection failed for '{srv.name}': {root}")
+            root_str = str(root)
+            if "404" in root_str:
+                msg = "HTTP 404 Not Found — make sure the n8n workflow is Published/Active and using the Production URL."
+            elif "401" in root_str or "403" in root_str:
+                msg = f"HTTP Auth error ({type(root).__name__}) — check your Bearer token / HTTP headers."
+            elif "ConnectError" in type(root).__name__ or "Connection refused" in root_str:
+                msg = "Could not reach MCP server (connection refused — is the service running?)."
+            else:
+                msg = f"Connection failed: {type(root).__name__}"
             return {
                 "ok": False,
                 "server_id": server_id,
-                "error": f"Connection failed: {type(exc).__name__}",
+                "error": msg,
                 "tools": [],
                 "tool_count": 0,
             }

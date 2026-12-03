@@ -221,6 +221,18 @@ class ServiceContext:
                 "MCP components not initialized (use_mcpp is False or no enabled servers)."
             )
 
+    @staticmethod
+    def _has_enabled_mcp_store_servers(store_path: str | None = None) -> bool:
+        """Return True if MCPConfigStore currently has at least one enabled MCP server."""
+        try:
+            from .config_manager.mcp_store import DEFAULT_MCP_STORE_PATH, MCPConfigStore
+
+            with MCPConfigStore(store_path or DEFAULT_MCP_STORE_PATH) as store:
+                return bool(store.get_enabled_servers())
+        except Exception as exc:
+            logger.debug(f"Could not inspect MCPConfigStore: {exc}")
+            return False
+
     async def close(self):
         """Clean up resources, especially the MCPClient."""
         logger.info("Closing ServiceContext resources...")
@@ -245,6 +257,9 @@ class ServiceContext:
         translate_engine: TranslateInterface | None,
         mcp_server_registery: ServerRegistry | None = None,
         tool_adapter: ToolAdapter | None = None,
+        tool_manager: ToolManager | None = None,
+        mcp_client: MCPClient | None = None,
+        mcp_prompt: str = "",
         send_text: Callable = None,
         client_uid: str = None,
     ) -> None:
@@ -272,12 +287,19 @@ class ServiceContext:
         self.send_text = send_text
         self.client_uid = client_uid
 
-        # Initialize session-specific MCP components
-        await self._init_mcp_components(
-            self.character_config.agent_config.agent_settings.basic_memory_agent.use_mcpp,
-            self.character_config.agent_config.agent_settings.basic_memory_agent.mcp_enabled_servers,
-            self.character_config.agent_config.agent_settings.basic_memory_agent.mcp_allowed_tools,
-        )
+        if tool_manager is not None or mcp_client is not None:
+            self.tool_manager = tool_manager
+            self.mcp_client = mcp_client
+            self.mcp_prompt = mcp_prompt
+        elif self._has_enabled_mcp_store_servers():
+            await self.refresh_mcp_servers()
+        else:
+            # Initialize session-specific MCP components from conf.yaml fallback
+            await self._init_mcp_components(
+                self.character_config.agent_config.agent_settings.basic_memory_agent.use_mcpp,
+                self.character_config.agent_config.agent_settings.basic_memory_agent.mcp_enabled_servers,
+                self.character_config.agent_config.agent_settings.basic_memory_agent.mcp_allowed_tools,
+            )
 
         logger.debug(f"Loaded service context with cache: {character_config}")
 
@@ -337,6 +359,10 @@ class ServiceContext:
             config.character_config.agent_config,
             config.character_config.persona_prompt,
         )
+
+        # Hydrate dynamic MCP servers & tools from MCPConfigStore on startup / config switch
+        if self._has_enabled_mcp_store_servers():
+            await self.refresh_mcp_servers()
 
         self.init_translate(
             config.character_config.tts_preprocessor_config.translator_config

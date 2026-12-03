@@ -18,6 +18,7 @@ services:
       # Persist encrypted LLM/TTS SQLite stores and master key inside mounted ./data volume
       - LLM_PROVIDER_STORE_PATH=/app/data/.llm_providers.sqlite3
       - TTS_PROVIDER_STORE_PATH=/app/data/.tts_providers.sqlite3
+      - MCP_STORE_PATH=/app/data/.mcp_servers.sqlite3
       - LLM_PROVIDER_SECRET_KEY_PATH=/app/data/.llm_provider_secret.key
     volumes:
       - ./conf.yaml:/app/conf.yaml

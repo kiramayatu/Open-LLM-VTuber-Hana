@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hana Bubble Chat</title>
+    <link rel="stylesheet" href="bubble.css" />
+  </head>
+  <body data-theme="glass">
+    <section id="bubble" class="bubble" aria-label="Companion Bubble Chat">
+      <header class="bubble-header">
+        <div class="bubble-title">
+          <span id="conn-dot" class="dot offline" title="Disconnected"></span>
+          <span>Hana Companion</span>
+          <span id="stealth-badge" class="stealth-badge hidden">Stealth</span>
+        </div>
+        <div class="bubble-actions">
+          <button id="btn-studio" class="icon-btn" title="Open Full Studio">□</button>
+          <button id="btn-reset" class="icon-btn" title="New / Reset Chat">↻</button>
+          <button id="btn-settings" class="icon-btn" title="Desktop Settings">⚙</button>
+          <button id="btn-close" class="icon-btn" title="Close Bubble">×</button>
+        </div>
+      </header>
+
+      <div id="bubble-messages" class="bubble-messages">
+        <div class="msg assistant">
+          Hi! Type a message below, click 📷 to share your screen, or type <code>/help</code> for commands.
+        </div>
+      </div>
+
+      <form id="bubble-form" class="bubble-input-row" autocomplete="off">
+        <button type="button" id="btn-live-watch" class="tool-btn" title="Live Screen Watch — Hana sees your screen continuously while chatting (/watch)">👁</button>
+        <button type="button" id="btn-screen" class="tool-btn" title="One-shot Screen Capture (/screen)">📷</button>
+        <button type="button" id="btn-attach" class="tool-btn" title="Open Workspace / Full Studio">📎</button>
+        <button type="button" id="btn-voice" class="tool-btn" title="Voice / Mic (Full Studio)">🎤</button>
+        <input
+          id="bubble-input"
+          type="text"
+          placeholder="Type a message, or / for commands..."
+        />
+        <button type="submit" id="btn-send" class="send-btn">Send</button>
+      </form>
+      <div class="bubble-tail"></div>
+    </section>
+
+    <script src="bubble.js"></script>
+  </body>
+</html>
+

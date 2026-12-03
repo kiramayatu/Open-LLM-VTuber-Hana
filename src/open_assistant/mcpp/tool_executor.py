@@ -628,10 +628,31 @@ class ToolExecutor:
             is_error = True
         else:
             try:
+                coerced_args = dict(tool_input) if isinstance(tool_input, dict) else {}
+                props = (getattr(tool_info, "input_schema", None) or {}).get("properties") or {}
+                for pk, pval in list(coerced_args.items()):
+                    pschema = props.get(pk)
+                    if not isinstance(pschema, dict):
+                        continue
+                    ptype = pschema.get("type")
+                    if ptype == "integer" and isinstance(pval, str) and pval.strip().lstrip("+-").isdigit():
+                        coerced_args[pk] = int(pval.strip())
+                    elif ptype == "number" and isinstance(pval, str):
+                        try:
+                            coerced_args[pk] = float(pval.strip())
+                        except ValueError:
+                            pass
+                    elif ptype == "boolean" and isinstance(pval, str):
+                        low = pval.strip().lower()
+                        if low in {"true", "1", "yes"}:
+                            coerced_args[pk] = True
+                        elif low in {"false", "0", "no"}:
+                            coerced_args[pk] = False
+
                 result_dict = await self._mcp_client.call_tool(
                     server_name=tool_info.related_server,
                     tool_name=tool_name,
-                    tool_args=tool_input,
+                    tool_args=coerced_args,
                 )
 
                 metadata = result_dict.get("metadata", {})

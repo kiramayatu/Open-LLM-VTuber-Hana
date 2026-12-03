@@ -367,7 +367,11 @@ class TestLLMRoleRouterPart1(unittest.TestCase):
                 outputs.append(item)
             return outputs
 
-        outputs = asyncio.run(_run())
+        with patch(
+            "open_assistant.artifacts.memory_store.PersonalMemoryStore.add_memory",
+            return_value=(None, "skipped"),
+        ):
+            outputs = asyncio.run(_run())
         self.assertGreater(len(outputs), 0)
         self.assertEqual(len(vision_llm.seen_messages), 1)
         self.assertGreaterEqual(len(main_llm.seen_messages), 1)
