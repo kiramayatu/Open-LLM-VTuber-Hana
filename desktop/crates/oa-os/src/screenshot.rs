@@ -8,6 +8,15 @@ use image::{DynamicImage, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureRegion {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapturedScreen {
@@ -94,15 +103,17 @@ pub fn process_captured_bytes(raw_bytes: &[u8], max_long_edge: u32) -> Result<Ca
     })
 }
 
-/// Capture the current screen on Linux (X11 / Wayland) or Windows.
-/// Caller should hide/exclude companion windows before calling for self-occlusion safety.
-pub fn capture_screen(max_long_edge: u32) -> Result<CapturedScreen, String> {
-    let raw = capture_raw_png_bytes()?;
+/// Capture the current screen (or a specific monitor `region`) on Linux (X11 / Wayland) or Windows.
+pub fn capture_screen(
+    max_long_edge: u32,
+    region: Option<CaptureRegion>,
+) -> Result<CapturedScreen, String> {
+    let raw = capture_raw_png_bytes(region)?;
     process_captured_bytes(&raw, max_long_edge)
 }
 
 #[cfg(target_os = "linux")]
-fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
+fn capture_raw_png_bytes(region: Option<CaptureRegion>) -> Result<Vec<u8>, String> {
     use std::fs;
     use std::process::Command;
 
@@ -110,18 +121,37 @@ fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
     let tmp_str = tmp.to_string_lossy().to_string();
     let _ = fs::remove_file(&tmp);
 
-    let candidates: &[(&str, Vec<&str>)] = &[
-        // Wayland (wlroots: Hyprland / Sway)
-        ("grim", vec![tmp_str.as_str()]),
-        // X11 (Linux Mint / Ubuntu / Cinnamon / XFCE)
-        ("gnome-screenshot", vec!["-f", tmp_str.as_str()]),
-        ("scrot", vec!["-o", tmp_str.as_str()]),
-        ("maim", vec![tmp_str.as_str()]),
-        ("import", vec!["-window", "root", tmp_str.as_str()]),
-        ("xfce4-screenshooter", vec!["-f", "-s", tmp_str.as_str()]),
-    ];
+    let valid_region = region.filter(|r| r.width > 0 && r.height > 0);
+    let mut candidates: Vec<(&str, Vec<String>)> = Vec::new();
 
-    for (bin, args) in candidates {
+    if let Some(r) = valid_region {
+        let grim_geom = format!("{},{} {}x{}", r.x, r.y, r.width, r.height);
+        let x11_geom = format!("{}x{}+{}+{}", r.width, r.height, r.x.max(0), r.y.max(0));
+        let scrot_area = format!("{},{},{},{}", r.x.max(0), r.y.max(0), r.width, r.height);
+        // Wayland (wlroots: Hyprland / Sway — silent)
+        candidates.push(("grim", vec!["-g".into(), grim_geom, tmp_str.clone()]));
+        // Silent X11 capture tools first (only the focused monitor, zero flash)
+        candidates.push(("maim", vec!["-g".into(), x11_geom.clone(), tmp_str.clone()]));
+        candidates.push((
+            "scrot",
+            vec!["-z".into(), "-o".into(), "-a".into(), scrot_area, tmp_str.clone()],
+        ));
+        candidates.push((
+            "import",
+            vec!["-window".into(), "root".into(), "-crop".into(), x11_geom, tmp_str.clone()],
+        ));
+    }
+
+    // Full-desktop silent fallbacks (if region capture isn't provided or fails)
+    candidates.push(("grim", vec![tmp_str.clone()]));
+    candidates.push(("maim", vec![tmp_str.clone()]));
+    candidates.push(("scrot", vec!["-z".into(), "-o".into(), tmp_str.clone()]));
+    candidates.push(("import", vec!["-window".into(), "root".into(), tmp_str.clone()]));
+    // Last-resort desktop utilities
+    candidates.push(("gnome-screenshot", vec!["-f".into(), tmp_str.clone()]));
+    candidates.push(("xfce4-screenshooter", vec!["-f".into(), "-s".into(), tmp_str.clone()]));
+
+    for (bin, args) in &candidates {
         if let Ok(status) = Command::new(bin).args(args).status() {
             if status.success() {
                 if let Ok(bytes) = fs::read(&tmp) {
@@ -136,13 +166,13 @@ fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
 
     let _ = fs::remove_file(&tmp);
     Err(
-        "No Linux screenshot utility found. Install `scrot` or `gnome-screenshot` (X11), or `grim` (Wayland)."
+        "No Linux screenshot utility found. Install `scrot` or `maim` (X11), or `grim` (Wayland)."
             .to_string(),
     )
 }
 
 #[cfg(windows)]
-fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
+fn capture_raw_png_bytes(region: Option<CaptureRegion>) -> Result<Vec<u8>, String> {
     use std::fs;
     use std::process::Command;
 
@@ -150,15 +180,27 @@ fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
     let tmp_str = tmp.to_string_lossy().replace('\'', "''");
     let _ = fs::remove_file(&tmp);
 
-    let ps = format!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
-         $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; \
-         $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; \
-         $g=[System.Drawing.Graphics]::FromImage($bmp); \
-         $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); \
-         $bmp.Save('{tmp_str}',[System.Drawing.Imaging.ImageFormat]::Png); \
-         $g.Dispose(); $bmp.Dispose();"
-    );
+    let ps = if let Some(r) = region.filter(|r| r.width > 0 && r.height > 0) {
+        format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+             $bmp=New-Object System.Drawing.Bitmap {},{}; \
+             $g=[System.Drawing.Graphics]::FromImage($bmp); \
+             $g.CopyFromScreen({},{},0,0,$bmp.Size); \
+             $bmp.Save('{tmp_str}',[System.Drawing.Imaging.ImageFormat]::Png); \
+             $g.Dispose(); $bmp.Dispose();",
+            r.width, r.height, r.x, r.y
+        )
+    } else {
+        format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+             $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; \
+             $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; \
+             $g=[System.Drawing.Graphics]::FromImage($bmp); \
+             $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); \
+             $bmp.Save('{tmp_str}',[System.Drawing.Imaging.ImageFormat]::Png); \
+             $g.Dispose(); $bmp.Dispose();"
+        )
+    };
 
     let status = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
@@ -175,7 +217,7 @@ fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn capture_raw_png_bytes() -> Result<Vec<u8>, String> {
+fn capture_raw_png_bytes(_region: Option<CaptureRegion>) -> Result<Vec<u8>, String> {
     Err("Screen capture is only implemented for Linux and Windows.".to_string())
 }
 

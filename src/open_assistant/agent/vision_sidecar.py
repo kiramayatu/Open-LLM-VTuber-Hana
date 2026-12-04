@@ -9,6 +9,7 @@ receiving raw image payloads or failing with HTTP 400 multimodal errors.
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -45,14 +46,21 @@ class VisionAnalysisResult:
     error: Optional[str] = None
 
 
+DEFAULT_VISION_SIDECAR_TIMEOUT = float(
+    os.getenv("OLV_VISION_SIDECAR_TIMEOUT", "90.0") or "90.0"
+)
+
+
 async def analyze_images_with_vision_llm(
     images: List[ImageData],
     user_prompt: str,
     vision_llm: StatelessLLMInterface,
     *,
-    timeout_seconds: float = 25.0,
+    timeout_seconds: Optional[float] = None,
 ) -> VisionAnalysisResult:
     """Analyze attached screen/camera frames using the configured Vision LLM."""
+    if timeout_seconds is None:
+        timeout_seconds = DEFAULT_VISION_SIDECAR_TIMEOUT
     content_parts: list[dict] = []
     sources: list[str] = []
 

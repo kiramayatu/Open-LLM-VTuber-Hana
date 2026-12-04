@@ -3,6 +3,9 @@ This class is responsible for handling asynchronous interaction with OpenAI API 
 endpoints for language generation.
 """
 
+import base64
+import io
+import os
 from typing import AsyncIterator, List, Dict, Any
 from openai import (
     AsyncStream,
@@ -19,6 +22,66 @@ from loguru import logger
 
 from .stateless_llm_interface import StatelessLLMInterface
 from ...mcpp.types import ToolCallObject
+
+
+def _is_local_endpoint(base_url: str) -> bool:
+    lower = (base_url or "").lower()
+    return any(h in lower for h in ("127.0.0.1", "localhost", "[::1]", "0.0.0.0"))
+
+
+def _shrink_data_url(url: str, max_edge: int) -> str:
+    """Downscale an inline base64 data URL image if either dimension exceeds max_edge."""
+    if not isinstance(url, str) or not url.startswith("data:image/") or ";base64," not in url:
+        return url
+    try:
+        from PIL import Image
+
+        _, b64_part = url.split(";base64,", 1)
+        raw = base64.b64decode(b64_part)
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            if max(w, h) <= max_edge and url.startswith("data:image/jpeg;"):
+                return url
+            if max(w, h) > max_edge:
+                scale = max_edge / float(max(w, h))
+                nw = max(28, int(round(w * scale)))
+                nh = max(28, int(round(h * scale)))
+                img = img.resize((nw, nh), Image.LANCZOS)
+            rgb = img.convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=82, optimize=True)
+            encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/jpeg;base64,{encoded}"
+    except Exception:
+        return url
+
+
+def _shrink_message_images(
+    messages: List[Dict[str, Any]], max_edge: int
+) -> List[Dict[str, Any]]:
+    """Return a shallow copy of messages with inline base64 images downscaled to <= max_edge."""
+    updated: List[Dict[str, Any]] = []
+    for msg in messages:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            updated.append(msg)
+            continue
+        new_parts = []
+        changed = False
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                img_obj = part.get("image_url")
+                if isinstance(img_obj, dict) and isinstance(img_obj.get("url"), str):
+                    shrunk = _shrink_data_url(img_obj["url"], max_edge)
+                    if shrunk != img_obj["url"]:
+                        changed = True
+                        new_parts.append(
+                            {**part, "image_url": {**img_obj, "url": shrunk}}
+                        )
+                        continue
+            new_parts.append(part)
+        updated.append({**msg, "content": new_parts} if changed else msg)
+    return updated
 
 
 class AsyncLLM(StatelessLLMInterface):
@@ -94,9 +157,18 @@ class AsyncLLM(StatelessLLMInterface):
                     {"role": "system", "content": system},
                     *messages,
                 ]
-            logger.debug(f"Messages: {messages_with_system}")
+            if _is_local_endpoint(self.base_url):
+                local_max_edge = int(os.getenv("OLV_LOCAL_VISION_MAX_EDGE", "1024"))
+                messages_with_system = _shrink_message_images(
+                    messages_with_system, max_edge=local_max_edge
+                )
+            logger.debug(f"Messages count: {len(messages_with_system)}")
 
-            available_tools = tools if self.support_tools else NOT_GIVEN
+            available_tools = (
+                tools
+                if (self.support_tools and tools and tools is not NOT_GIVEN)
+                else NOT_GIVEN
+            )
             effective_tool_choice = (
                 tool_choice
                 if (self.support_tools and available_tools is not NOT_GIVEN)
@@ -118,12 +190,35 @@ class AsyncLLM(StatelessLLMInterface):
                     ChatCompletionChunk
                 ] = await self.client.chat.completions.create(**create_kwargs)
             except APIError as tc_err:
-                if "tool_choice" in create_kwargs:
+                tc_err_str = str(tc_err).lower()
+                if "tool_choice" in create_kwargs and "does not support tools" not in tc_err_str:
                     logger.warning(
                         f"Provider rejected tool_choice={effective_tool_choice} ({tc_err}); retrying without tool_choice."
                     )
                     create_kwargs.pop("tool_choice", None)
                     stream = await self.client.chat.completions.create(**create_kwargs)
+                elif (
+                    "exceed_context_size_error" in tc_err_str
+                    or "exceeds the available context size" in tc_err_str
+                    or "maximum context length" in tc_err_str
+                ):
+                    sys_msgs = [m for m in messages_with_system if m.get("role") == "system"]
+                    non_sys = [m for m in messages_with_system if m.get("role") != "system"]
+                    trimmed = sys_msgs + non_sys[-4:]
+                    if len(trimmed) >= len(messages_with_system) and len(non_sys) > 1:
+                        trimmed = sys_msgs + non_sys[-1:]
+                    trimmed = _shrink_message_images(trimmed, max_edge=768)
+                    logger.warning(
+                        f"Prompt exceeded context window ({self.model}); downscaled images to 768px and trimmed history from {len(messages_with_system)} to {len(trimmed)} messages, retrying."
+                    )
+                    create_kwargs["messages"] = trimmed
+                    try:
+                        stream = await self.client.chat.completions.create(**create_kwargs)
+                    except APIError:
+                        # Final fallback: system prompt + current user message with 512px images
+                        minimal = _shrink_message_images(sys_msgs + non_sys[-1:], max_edge=512)
+                        create_kwargs["messages"] = minimal
+                        stream = await self.client.chat.completions.create(**create_kwargs)
                 else:
                     raise
             logger.debug(
@@ -252,7 +347,7 @@ class AsyncLLM(StatelessLLMInterface):
             logger.error(f"LLM API: Error occurred: {e}")
             logger.info(f"Base URL: {self.base_url}")
             logger.info(f"Model: {self.model}")
-            logger.info(f"Messages: {messages}")
+            logger.info(f"Messages count: {len(messages)}")
             logger.info(f"temperature: {self.temperature}")
             yield "Error calling the chat endpoint: Error occurred while generating response. See the logs for details."
 

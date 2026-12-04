@@ -30,10 +30,10 @@ from .conversations.conversation_handler import (
 
 # WebSocket resource limits. These are deliberately conservative to prevent
 # oversized JSON/audio payloads from consuming excessive CPU/RAM per connection.
-MAX_WS_MESSAGE_BYTES = 2 * 1024 * 1024  # 2 MiB total JSON message
+MAX_WS_MESSAGE_BYTES = 8 * 1024 * 1024  # 8 MiB total JSON message
 MAX_TEXT_INPUT_LENGTH = 16 * 1024  # 16 KiB user text
 MAX_IMAGES = 8
-MAX_IMAGE_DATA_BYTES = 512 * 1024  # 512 KiB per image payload
+MAX_IMAGE_DATA_BYTES = 2 * 1024 * 1024  # 2 MiB per image payload
 
 
 class MessageType(Enum):

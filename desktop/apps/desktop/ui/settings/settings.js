@@ -30,6 +30,10 @@ function populate(cfg, apiKey) {
 
   $("avatarMode").value = cfg.companion.avatarMode;
   $("spritePack").value = cfg.companion.spritePack || "default-chibi";
+  $("monitorIndex").value =
+    cfg.companion.monitorIndex === null || cfg.companion.monitorIndex === undefined
+      ? ""
+      : String(cfg.companion.monitorIndex);
   $("walkEnabled").checked = cfg.companion.walkEnabled;
   $("pauseOnHover").checked = cfg.companion.pauseOnHover;
   $("startVisible").checked = cfg.companion.startVisible;
@@ -50,7 +54,11 @@ function populate(cfg, apiKey) {
   $("autoDismissSecs").value = cfg.bubble.autoDismissSecs;
 
   $("cronEnabled").checked = cfg.screenRead.cronEnabled;
+  $("proactiveComment").checked = cfg.screenRead.proactiveComment ?? false;
   $("intervalMinutes").value = cfg.screenRead.intervalMinutes;
+  $("cacheFrames").value = cfg.screenRead.cacheFrames ?? 3;
+  $("includeRunningApps").checked = cfg.screenRead.includeRunningApps !== false;
+  $("includeNowPlaying").checked = cfg.screenRead.includeNowPlaying !== false;
   $("cronExpression").value = cfg.screenRead.cronExpression;
   $("skipIfUnchanged").checked = cfg.screenRead.skipIfUnchanged;
   $("windowTitleOnly").checked = cfg.screenRead.windowTitleOnly;
@@ -85,6 +93,7 @@ function collect() {
       startVisible: $("startVisible").checked,
       voiceReactions: $("voiceReactions").checked,
       afkSleepSecs: Math.max(0, Number($("afkSleepSecs").value) || 0),
+      monitorIndex: $("monitorIndex").value === "" ? null : Number($("monitorIndex").value),
     },
     bubble: {
       theme: $("bubbleTheme").value,
@@ -94,7 +103,11 @@ function collect() {
     },
     screenRead: {
       cronEnabled: $("cronEnabled").checked,
-      intervalMinutes: Number($("intervalMinutes").value) || 15,
+      proactiveComment: $("proactiveComment").checked,
+      intervalMinutes: Math.max(1, Number($("intervalMinutes").value) || 5),
+      cacheFrames: Math.min(5, Math.max(1, Number($("cacheFrames").value) || 3)),
+      includeRunningApps: $("includeRunningApps").checked,
+      includeNowPlaying: $("includeNowPlaying").checked,
       cronExpression: $("cronExpression").value.trim(),
       skipIfUnchanged: $("skipIfUnchanged").checked,
       maxResolution: Number($("maxResolution").value) || 1280,
@@ -306,21 +319,73 @@ function renderSpriteInventory(inv) {
   if (pill) pill.textContent = `${activeCount} / ${SPRITE_SLOTS.length} active`;
 }
 
+function renderScreenCacheStatus(snap) {
+  const el = $("screen-cache-status");
+  if (!el || !snap) return;
+  const count = Array.isArray(snap.frames) ? snap.frames.length : 0;
+  const kb = Math.round((snap.totalBytes || 0) / 1024);
+  const apps = Array.isArray(snap.runningApps) && snap.runningApps.length
+    ? ` • ${snap.runningApps.length} apps`
+    : "";
+  const media = snap.nowPlaying?.title
+    ? ` • ♪ ${snap.nowPlaying.title}${snap.nowPlaying.artist ? " — " + snap.nowPlaying.artist : ""}`
+    : "";
+  el.textContent = count > 0
+    ? `RAM cache: ${count} frame(s) (~${kb} KB, 0 B on disk)${apps}${media}`
+    : `RAM cache empty (0 B on disk)${apps}${media}`;
+}
+
+$("btn-test-proactive")?.addEventListener("click", async () => {
+  if (!invoke) return;
+  const el = $("screen-cache-status");
+  if (el) el.textContent = "Triggering proactive speak…";
+  try {
+    const msg = await invoke("proactive_trigger_now");
+    if (el) el.textContent = msg;
+  } catch (err) {
+    if (el) el.textContent = `Proactive trigger failed: ${err}`;
+  }
+});
+
+$("btn-clear-screen-cache")?.addEventListener("click", async () => {
+  if (!invoke) return;
+  const cleared = await invoke("screen_cache_clear");
+  const snap = await invoke("screen_cache_get").catch(() => null);
+  renderScreenCacheStatus(snap);
+  const el = $("screen-cache-status");
+  if (el && cleared > 0) {
+    el.textContent = `Cleared ${cleared} cached frame(s) from RAM.`;
+  }
+});
+
 $("btn-open-studio").addEventListener("click", () => {
   invoke?.("studio_open");
 });
 
 async function init() {
   if (!invoke) return;
-  const [cfg, key, st, inv] = await Promise.all([
+  const [cfg, key, st, inv, mons, cacheSnap] = await Promise.all([
     invoke("settings_get"),
     invoke("api_key_get"),
     invoke("stealth_status"),
     invoke("pet_sprite_inventory"),
+    invoke("os_list_monitors").catch(() => []),
+    invoke("screen_cache_get").catch(() => null),
   ]);
+  const sel = $("monitorIndex");
+  if (sel && Array.isArray(mons)) {
+    sel.innerHTML = '<option value="">Auto (Drag Between Monitors)</option>';
+    for (const m of mons) {
+      const opt = document.createElement("option");
+      opt.value = String(m.index);
+      opt.textContent = m.name;
+      sel.appendChild(opt);
+    }
+  }
   populate(cfg, key);
   renderStealthStatus(st);
   renderSpriteInventory(inv);
+  renderScreenCacheStatus(cacheSnap);
 }
 
 init();

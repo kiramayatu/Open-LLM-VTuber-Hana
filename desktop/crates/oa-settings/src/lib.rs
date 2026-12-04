@@ -91,6 +91,8 @@ pub struct CompanionSettings {
     pub afk_sleep_secs: u32,
     #[serde(default = "default_true")]
     pub voice_reactions: bool,
+    #[serde(default)]
+    pub monitor_index: Option<usize>,
 }
 
 impl Default for CompanionSettings {
@@ -106,6 +108,7 @@ impl Default for CompanionSettings {
             start_visible: true,
             afk_sleep_secs: default_afk_sleep_secs(),
             voice_reactions: true,
+            monitor_index: None,
         }
     }
 }
@@ -130,6 +133,10 @@ impl Default for BubbleSettings {
     }
 }
 
+fn default_cache_frames() -> u32 {
+    3
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenReadSettings {
@@ -139,17 +146,29 @@ pub struct ScreenReadSettings {
     pub skip_if_unchanged: bool,
     pub max_resolution: u32,
     pub window_title_only: bool,
+    #[serde(default)]
+    pub proactive_comment: bool,
+    #[serde(default = "default_cache_frames")]
+    pub cache_frames: u32,
+    #[serde(default = "default_true")]
+    pub include_running_apps: bool,
+    #[serde(default = "default_true")]
+    pub include_now_playing: bool,
 }
 
 impl Default for ScreenReadSettings {
     fn default() -> Self {
         Self {
             cron_enabled: false,
-            interval_minutes: 15,
+            interval_minutes: 5,
             cron_expression: String::new(),
             skip_if_unchanged: true,
             max_resolution: 1280,
             window_title_only: false,
+            proactive_comment: false,
+            cache_frames: default_cache_frames(),
+            include_running_apps: true,
+            include_now_playing: true,
         }
     }
 }

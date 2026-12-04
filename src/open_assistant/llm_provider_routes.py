@@ -303,9 +303,10 @@ class LLMRoleAssignRequest(BaseModel):
         return value or None
 
 
+# 32x32 solid white RGB PNG (Qwen2.5-VL / Qwen-VL encoders require >= 28x28 pixels)
 _TINY_WHITE_PNG_DATA_URL = (
     "data:image/png;base64,"
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMMC/52ECvlRA00nqs3m9AwAAAAAAAAAAgMMWx/EDPS4YA2MAAAAASUVORK5CYII="
 )
 
 
@@ -336,7 +337,7 @@ async def _refresh_roles(context) -> bool:
 
 
 async def _probe_vision_capability(provider: LLMProvider) -> dict[str, Any]:
-    """Send a tiny 1x1 PNG multimodal request to verify the model accepts image inputs."""
+    """Send a tiny 32x32 PNG multimodal request to verify the model accepts image inputs."""
     if not provider.model:
         return {
             "ok": False,
@@ -380,8 +381,12 @@ async def _probe_vision_capability(provider: LLMProvider) -> dict[str, Any]:
                     break
             return "".join(chunks).strip(), error_msg
 
-        reply, stream_error = await asyncio.wait_for(_consume(), timeout=20.0)
+        probe_timeout = 90.0
+        reply, stream_error = await asyncio.wait_for(_consume(), timeout=probe_timeout)
         if stream_error:
+            logger.warning(
+                f"Vision capability probe stream error for model {provider.model}: {stream_error}"
+            )
             return {
                 "ok": False,
                 "vision_supported": False,
@@ -399,6 +404,9 @@ async def _probe_vision_capability(provider: LLMProvider) -> dict[str, Any]:
             or "does not support images/vision" in lowered
             or "invalid_request_error" in lowered
         ):
+            logger.warning(
+                f"Vision capability probe rejected image input for model {provider.model}: {reply[:160]!r}"
+            )
             return {
                 "ok": False,
                 "vision_supported": False,
@@ -416,15 +424,21 @@ async def _probe_vision_capability(provider: LLMProvider) -> dict[str, Any]:
             "message": f"Vision supported by {provider.model}.",
         }
     except asyncio.TimeoutError:
+        logger.warning(
+            f"Vision capability probe timed out after {int(probe_timeout)}s for model {provider.model}"
+        )
         return {
             "ok": False,
             "vision_supported": False,
             "provider_id": provider.provider_id,
             "provider_name": provider.name,
             "model": provider.model,
-            "message": "Vision capability test timed out after 20 seconds.",
+            "message": f"Vision capability test timed out after {int(probe_timeout)} seconds.",
         }
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            f"Vision capability probe failed for model {provider.model}: {type(exc).__name__}"
+        )
         return {
             "ok": False,
             "vision_supported": False,

@@ -46,6 +46,7 @@ const state = {
   dragStartPetX: 0,
   dragStartPetY: 0,
   movedDuringDrag: false,
+  monitors: [],
   workArea: { x: 0, y: 0, width: 1920, height: 1036 },
   x: 1700,
   y: 912,
@@ -163,10 +164,66 @@ function syncCustomSpriteSrc() {
   }
 }
 
+function virtualDesktopBounds() {
+  if (!state.monitors || state.monitors.length === 0) {
+    return {
+      minX: state.workArea.x,
+      minY: state.workArea.y,
+      maxX: state.workArea.x + state.workArea.width,
+      maxY: state.workArea.y + state.workArea.height,
+    };
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const m of state.monitors) {
+    const wa = m.workArea;
+    if (!wa) continue;
+    minX = Math.min(minX, wa.x);
+    minY = Math.min(minY, wa.y);
+    maxX = Math.max(maxX, wa.x + wa.width);
+    maxY = Math.max(maxY, wa.y + wa.height);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function findMonitorWorkArea(cx, cy) {
+  if (!state.monitors || state.monitors.length === 0) return state.workArea;
+  for (const m of state.monitors) {
+    const wa = m.workArea;
+    if (cx >= wa.x && cx <= wa.x + wa.width && cy >= wa.y && cy <= wa.y + wa.height) {
+      return wa;
+    }
+  }
+  // Fallback: nearest monitor horizontally
+  let best = state.monitors[0].workArea;
+  let bestDist = Infinity;
+  for (const m of state.monitors) {
+    const wa = m.workArea;
+    const d = Math.hypot(cx - (wa.x + wa.width / 2), cy - (wa.y + wa.height / 2));
+    if (d < bestDist) {
+      bestDist = d;
+      best = wa;
+    }
+  }
+  return best;
+}
+
 function applySettings(settings) {
   if (!settings) return;
+  const prevMonIdx = state.settings?.companion?.monitorIndex ?? null;
+  const nextMonIdx = settings.companion?.monitorIndex ?? null;
   state.settings = settings;
   petAnchor.style.opacity = String(settings.companion?.opacity ?? 1.0);
+  if (nextMonIdx !== null && state.monitors[nextMonIdx]?.workArea) {
+    const wa = state.monitors[nextMonIdx].workArea;
+    const changedMonitor = prevMonIdx !== nextMonIdx;
+    state.workArea = wa;
+    if (changedMonitor) {
+      const { w, h } = currentPetDimensions();
+      state.x = Math.max(wa.x, wa.x + wa.width - (w + 12) - 80);
+      state.y = Math.max(wa.y, wa.y + wa.height - h);
+      syncPosition(true);
+    }
+  }
   applyAvatarMode(settings);
 }
 
@@ -331,12 +388,16 @@ window.addEventListener("mousemove", (e) => {
   }
   if (!state.movedDuringDrag) return;
   const { w: petW, h: petH } = currentPetDimensions();
-  const minX = state.workArea.x;
-  const maxX = Math.max(minX, state.workArea.x + state.workArea.width - (petW + 12));
-  const minY = state.workArea.y;
-  const maxY = Math.max(minY, state.workArea.y + state.workArea.height - petH);
+  // Allow dragging freely across ALL connected monitors!
+  const v = virtualDesktopBounds();
+  const minX = v.minX;
+  const maxX = Math.max(minX, v.maxX - (petW + 12));
+  const minY = v.minY;
+  const maxY = Math.max(minY, v.maxY - petH);
   state.x = Math.max(minX, Math.min(maxX, state.dragStartPetX + dx));
   state.y = Math.max(minY, Math.min(maxY, state.dragStartPetY + dy));
+  // Switch active workArea to whichever monitor she's currently dragged over!
+  state.workArea = findMonitorWorkArea(state.x + petW / 2, state.y + petH / 2);
   syncPosition(true);
 });
 
@@ -614,10 +675,13 @@ async function init() {
       state.customSleepSpriteUrl = customSleepUrl || "";
       state.customDragSpriteUrl = customDragUrl || "";
       state.customFallSpriteUrl = customFallUrl || "";
+      if (Array.isArray(boot.monitors)) {
+        state.monitors = boot.monitors;
+      }
       if (boot.workArea) {
         state.workArea = boot.workArea;
-        state.x = Math.max(boot.workArea.x, boot.workArea.x + boot.workArea.width - 124 - 80);
-        state.y = Math.max(boot.workArea.y, boot.workArea.y + boot.workArea.height - 124);
+        state.x = Math.max(boot.workArea.x, boot.workArea.x + boot.workArea.width - 204 - 80);
+        state.y = Math.max(boot.workArea.y, boot.workArea.y + boot.workArea.height - 192);
       }
       applySettings(boot.settings);
       syncPosition(true);

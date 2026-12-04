@@ -10,14 +10,16 @@
 use chrono::{DateTime, Local};
 use oa_client::{build_ws_url, test_connection, ClientConfig, ConnectionTestResult};
 use oa_os::backend::{find_backend_root, is_local_server_url, BackendProcess};
-use oa_os::foreground::{read_active_window, ActiveWindowInfo};
+use oa_os::foreground::{read_active_window, read_running_apps, ActiveWindowInfo};
+use oa_os::media::{read_now_playing, NowPlayingInfo};
 use oa_os::scheduler::is_screen_read_due;
-use oa_os::screenshot::{capture_screen, is_screen_changed, CapturedScreen};
+use oa_os::screenshot::{capture_screen, is_screen_changed, CaptureRegion, CapturedScreen};
 use oa_os::stealth::{detect_active_meeting_or_screenshare, StealthController, StealthStatus};
 use oa_pet::bubble::BubbleState;
 use oa_pet::walker::{WalkerState, WorkArea};
 use oa_settings::{DesktopSettings, SettingsStore};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -38,7 +40,37 @@ struct AppState {
     backend: Mutex<BackendProcess>,
     boss_hidden: Mutex<bool>,
     last_dhash: Mutex<Option<u64>>,
+    last_context_sig: Mutex<String>,
     last_screen_run: Mutex<Option<DateTime<Local>>>,
+    screen_cache: Mutex<VecDeque<CachedScreenEntry>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedScreenEntry {
+    captured_at: String,
+    window: ActiveWindowInfo,
+    running_apps: Vec<String>,
+    image: Option<CapturedScreen>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenCacheSnapshot {
+    frames: Vec<CachedScreenEntry>,
+    active_window: ActiveWindowInfo,
+    running_apps: Vec<String>,
+    now_playing: Option<NowPlayingInfo>,
+    total_bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitorInfo {
+    index: usize,
+    name: String,
+    primary: bool,
+    work_area: WorkArea,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +83,7 @@ struct BootstrapPayload {
     bubble: BubbleState,
     stealth: StealthStatus,
     work_area: WorkArea,
+    monitors: Vec<MonitorInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,22 +91,106 @@ struct BootstrapPayload {
 struct ScreenCapturePayload {
     prompt: String,
     window: ActiveWindowInfo,
+    running_apps: Vec<String>,
+    now_playing: Option<NowPlayingInfo>,
     image: Option<CapturedScreen>,
     scheduled: bool,
 }
 
-fn current_work_area(app: &AppHandle) -> WorkArea {
-    if let Ok(Some(mon)) = app.primary_monitor() {
-        let scale = mon.scale_factor().max(1.0);
-        let wa = mon.work_area();
-        return WorkArea {
-            x: (wa.position.x as f64 / scale) as f32,
-            y: (wa.position.y as f64 / scale) as f32,
-            width: (wa.size.width as f64 / scale) as f32,
-            height: (wa.size.height as f64 / scale) as f32,
-        };
+fn push_ram_screen_cache(
+    cache: &Mutex<VecDeque<CachedScreenEntry>>,
+    entry: CachedScreenEntry,
+    max_frames: u32,
+) {
+    let cap = max_frames.clamp(1, 5) as usize;
+    let mut guard = cache.lock().unwrap();
+    guard.push_back(entry);
+    while guard.len() > cap {
+        guard.pop_front();
     }
-    WorkArea::default()
+}
+
+fn list_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
+    let primary_pos = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| (m.position().x, m.position().y));
+    let mut out = Vec::new();
+    if let Ok(mons) = app.available_monitors() {
+        for (idx, mon) in mons.into_iter().enumerate() {
+            let scale = mon.scale_factor().max(1.0);
+            let wa = mon.work_area();
+            let pos = mon.position();
+            let is_primary = primary_pos
+                .map(|(px, py)| px == pos.x && py == pos.y)
+                .unwrap_or(idx == 0);
+            let raw_name = mon.name().cloned().unwrap_or_else(|| format!("Monitor {}", idx + 1));
+            let w = (wa.size.width as f64 / scale) as f32;
+            let h = (wa.size.height as f64 / scale) as f32;
+            out.push(MonitorInfo {
+                index: idx,
+                name: format!(
+                    "Monitor {} ({}) — {}×{}{}",
+                    idx + 1,
+                    raw_name,
+                    w.round() as i32,
+                    h.round() as i32,
+                    if is_primary { " [Primary]" } else { "" }
+                ),
+                primary: is_primary,
+                work_area: WorkArea {
+                    x: (wa.position.x as f64 / scale) as f32,
+                    y: (wa.position.y as f64 / scale) as f32,
+                    width: w,
+                    height: h,
+                },
+            });
+        }
+    }
+    if out.is_empty() {
+        out.push(MonitorInfo {
+            index: 0,
+            name: "Monitor 1 [Primary]".to_string(),
+            primary: true,
+            work_area: WorkArea::default(),
+        });
+    }
+    out
+}
+
+fn current_work_area(app: &AppHandle) -> WorkArea {
+    let monitors = list_monitors(app);
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(cfg) = state.settings.lock() {
+            if let Some(idx) = cfg.companion.monitor_index {
+                if let Some(m) = monitors.get(idx) {
+                    return m.work_area.clone();
+                }
+            }
+        }
+    }
+    monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| monitors.first())
+        .map(|m| m.work_area.clone())
+        .unwrap_or_default()
+}
+
+fn work_area_for_point(app: &AppHandle, x: f64, y: f64) -> WorkArea {
+    let monitors = list_monitors(app);
+    for m in &monitors {
+        let wa = &m.work_area;
+        if x >= wa.x as f64
+            && x <= (wa.x + wa.width) as f64
+            && y >= wa.y as f64
+            && y <= (wa.y + wa.height) as f64
+        {
+            return wa.clone();
+        }
+    }
+    current_work_area(app)
 }
 
 fn apply_content_protection_all(app: &AppHandle, protected: bool) {
@@ -88,7 +205,7 @@ fn position_bubble_above_pet(app: &AppHandle) {
     let Some(bubble) = app.get_webview_window("bubble") else {
         return;
     };
-    let area = current_work_area(app);
+    let default_area = current_work_area(app);
     let bw = 400.0_f64;
     let bh = 320.0_f64;
     let (pet_cx, pet_top_y) = if let Some(pet) = app.get_webview_window("overlay") {
@@ -100,11 +217,18 @@ fn position_bubble_above_pet(app: &AppHandle) {
                 p.x as f64 / scale + (s.width as f64 / scale) / 2.0,
                 p.y as f64 / scale,
             ),
-            _ => (area.x as f64 + area.width as f64 - 140.0, area.y as f64 + area.height as f64 - 124.0),
+            _ => (
+                default_area.x as f64 + default_area.width as f64 - 140.0,
+                default_area.y as f64 + default_area.height as f64 - 124.0,
+            ),
         }
     } else {
-        (area.x as f64 + area.width as f64 - 140.0, area.y as f64 + area.height as f64 - 124.0)
+        (
+            default_area.x as f64 + default_area.width as f64 - 140.0,
+            default_area.y as f64 + default_area.height as f64 - 124.0,
+        )
     };
+    let area = work_area_for_point(app, pet_cx, pet_top_y + 40.0);
 
     let min_x = area.x as f64 + 8.0;
     let max_x = (area.x as f64 + area.width as f64 - bw - 8.0).max(min_x);
@@ -444,7 +568,39 @@ async fn pet_speak_reaction(
     oa_client::synthesize_reaction_audio(&client_cfg, &text).await
 }
 
-/// Capture the current screen with self-occlusion (hides overlay briefly so Hana never captures herself).
+/// Return the physical bounding rectangle of the monitor where the mouse cursor is currently located.
+fn cursor_monitor_region(app: &AppHandle) -> Option<CaptureRegion> {
+    if let (Ok(cursor), Ok(mons)) = (app.cursor_position(), app.available_monitors()) {
+        let cx = cursor.x.round() as i32;
+        let cy = cursor.y.round() as i32;
+        for mon in mons {
+            let pos = mon.position();
+            let size = mon.size();
+            let right = pos.x + size.width as i32;
+            let bottom = pos.y + size.height as i32;
+            if cx >= pos.x && cx < right && cy >= pos.y && cy < bottom {
+                return Some(CaptureRegion {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                });
+            }
+        }
+    }
+    app.primary_monitor().ok().flatten().map(|mon| {
+        let pos = mon.position();
+        let size = mon.size();
+        CaptureRegion {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+        }
+    })
+}
+
+/// Capture only the monitor currently focused by the mouse cursor without hiding/blinking the companion.
 async fn perform_screen_capture(
     app: &AppHandle,
     max_resolution: u32,
@@ -458,45 +614,10 @@ async fn perform_screen_capture(
         return Ok((win_info, None));
     }
 
-    let overlay_was_visible = app
-        .get_webview_window("overlay")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    let bubble_was_visible = app
-        .get_webview_window("bubble")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-
-    if overlay_was_visible {
-        if let Some(w) = app.get_webview_window("overlay") {
-            let _ = w.hide();
-        }
-    }
-    if bubble_was_visible {
-        if let Some(w) = app.get_webview_window("bubble") {
-            let _ = w.hide();
-        }
-    }
-    if overlay_was_visible || bubble_was_visible {
-        tokio::time::sleep(Duration::from_millis(80)).await;
-    }
-
-    let res = tokio::task::spawn_blocking(move || capture_screen(max_resolution))
+    let region = cursor_monitor_region(app);
+    let res = tokio::task::spawn_blocking(move || capture_screen(max_resolution, region))
         .await
         .map_err(|e| format!("Capture task failed: {e}"))?;
-
-    if overlay_was_visible {
-        if let Some(w) = app.get_webview_window("overlay") {
-            let _ = w.show();
-            let _ = w.set_always_on_top(true);
-        }
-    }
-    if bubble_was_visible {
-        if let Some(w) = app.get_webview_window("bubble") {
-            let _ = w.show();
-            let _ = w.set_always_on_top(true);
-        }
-    }
 
     let frame = res?;
     Ok((win_info, Some(frame)))
@@ -512,6 +633,7 @@ fn desktop_bootstrap(app: AppHandle, state: State<'_, AppState>) -> BootstrapPay
     let bubble = state.bubble.lock().unwrap().clone();
     let stealth = state.stealth.lock().unwrap().status();
     let work_area = current_work_area(&app);
+    let monitors = list_monitors(&app);
     BootstrapPayload {
         settings,
         api_key,
@@ -520,7 +642,13 @@ fn desktop_bootstrap(app: AppHandle, state: State<'_, AppState>) -> BootstrapPay
         bubble,
         stealth,
         work_area,
+        monitors,
     }
+}
+
+#[tauri::command]
+fn os_list_monitors(app: AppHandle) -> Vec<MonitorInfo> {
+    list_monitors(&app)
 }
 
 #[tauri::command]
@@ -593,9 +721,14 @@ fn settings_save(
     settings: DesktopSettings,
 ) -> Result<DesktopSettings, String> {
     let saved = state.store.save(&settings).map_err(|e| e.to_string())?;
+    let prev_proactive = state.settings.lock().unwrap().screen_read.proactive_comment;
     {
         let mut guard = state.settings.lock().unwrap();
         *guard = saved.clone();
+    }
+    if !prev_proactive && saved.screen_read.proactive_comment {
+        // Reset timer cleanly when user toggles Proactive Speaking ON
+        *state.last_screen_run.lock().unwrap() = Some(Local::now());
     }
     {
         let mut walker = state.walker.lock().unwrap();
@@ -663,9 +796,34 @@ async fn screen_capture_now(
     let cfg = state.settings.lock().unwrap().screen_read.clone();
     let (win_info, frame) =
         perform_screen_capture(&app, cfg.max_resolution, cfg.window_title_only).await?;
+    let running_apps = if cfg.include_running_apps {
+        tokio::task::spawn_blocking(|| read_running_apps(12))
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let now_playing = if cfg.include_now_playing {
+        tokio::task::spawn_blocking(read_now_playing)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     if let Some(ref f) = frame {
         *state.last_dhash.lock().unwrap() = Some(f.dhash);
     }
+    push_ram_screen_cache(
+        &state.screen_cache,
+        CachedScreenEntry {
+            captured_at: Local::now().format("%H:%M:%S").to_string(),
+            window: win_info.clone(),
+            running_apps: running_apps.clone(),
+            image: frame.clone(),
+        },
+        cfg.cache_frames,
+    );
     let default_prompt = if win_info.title.is_empty() {
         "Take a quick look at my current screen and let me know if I need anything.".to_string()
     } else {
@@ -677,9 +835,154 @@ async fn screen_capture_now(
     Ok(ScreenCapturePayload {
         prompt: prompt.unwrap_or(default_prompt),
         window: win_info,
+        running_apps,
+        now_playing,
         image: frame,
         scheduled: false,
     })
+}
+
+#[tauri::command]
+async fn os_now_playing() -> Option<NowPlayingInfo> {
+    tokio::task::spawn_blocking(read_now_playing)
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tauri::command]
+async fn screen_cache_get(state: State<'_, AppState>) -> Result<ScreenCacheSnapshot, String> {
+    let (include_apps, include_media) = {
+        let sr = &state.settings.lock().unwrap().screen_read;
+        (sr.include_running_apps, sr.include_now_playing)
+    };
+    let active_window = tokio::task::spawn_blocking(read_active_window)
+        .await
+        .unwrap_or_default();
+    let running_apps = if include_apps {
+        tokio::task::spawn_blocking(|| read_running_apps(12))
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let now_playing = if include_media {
+        tokio::task::spawn_blocking(read_now_playing)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let frames: Vec<CachedScreenEntry> = state
+        .screen_cache
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    let total_bytes = frames
+        .iter()
+        .filter_map(|e| e.image.as_ref().map(|i| i.byte_len))
+        .sum();
+    Ok(ScreenCacheSnapshot {
+        frames,
+        active_window,
+        running_apps,
+        now_playing,
+        total_bytes,
+    })
+}
+
+#[tauri::command]
+fn screen_cache_clear(state: State<'_, AppState>) -> usize {
+    let mut guard = state.screen_cache.lock().unwrap();
+    let cleared = guard.len();
+    guard.clear();
+    *state.last_dhash.lock().unwrap() = None;
+    cleared
+}
+
+#[tauri::command]
+async fn proactive_trigger_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let sr = state.settings.lock().unwrap().screen_read.clone();
+    let _ = ensure_bubble_window(&app, false);
+    if sr.cron_enabled {
+        let (win_info, frame) =
+            perform_screen_capture(&app, sr.max_resolution, sr.window_title_only).await?;
+        let running_apps = if sr.include_running_apps {
+            tokio::task::spawn_blocking(|| read_running_apps(12))
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let now_playing = if sr.include_now_playing {
+            tokio::task::spawn_blocking(read_now_playing)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        if let Some(ref f) = frame {
+            *state.last_dhash.lock().unwrap() = Some(f.dhash);
+        }
+        push_ram_screen_cache(
+            &state.screen_cache,
+            CachedScreenEntry {
+                captured_at: Local::now().format("%H:%M:%S").to_string(),
+                window: win_info.clone(),
+                running_apps: running_apps.clone(),
+                image: frame.clone(),
+            },
+            sr.cache_frames,
+        );
+        let media_note = now_playing
+            .as_ref()
+            .map(|m| m.summary())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" | now playing: {s}"))
+            .unwrap_or_default();
+        let payload = ScreenCapturePayload {
+            prompt: format!(
+                "[Proactive Screen Glance — active window: {}{}] React naturally in 1–2 short, casual sentences ONLY to what is visible on screen right now (or the song playing). Do not mention unrelated background apps, old coding projects, or call the user Hana.",
+                if win_info.title.is_empty() { "Unknown" } else { &win_info.title },
+                media_note
+            ),
+            window: win_info,
+            running_apps,
+            now_playing,
+            image: frame,
+            scheduled: true,
+        };
+        let _ = app.emit("desktop:screen-captured", &payload);
+        Ok("Triggered proactive screen comment.".to_string())
+    } else {
+        let win_info = tokio::task::spawn_blocking(read_active_window)
+            .await
+            .unwrap_or_default();
+        let now_playing = if sr.include_now_playing {
+            tokio::task::spawn_blocking(read_now_playing)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let _ = app.emit(
+            "desktop:proactive-speak",
+            serde_json::json!({
+                "mode": "ai-speak-signal",
+                "window": win_info,
+                "nowPlaying": now_playing,
+            }),
+        );
+        Ok("Triggered proactive speak signal.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -789,6 +1092,8 @@ fn app_quit(app: AppHandle, state: State<'_, AppState>) {
 
 fn spawn_background_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        // Wait for hidden Bubble Chat WebSocket bridge to initialize before first scheduled tick
+        tokio::time::sleep(Duration::from_secs(8)).await;
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;
@@ -838,47 +1143,163 @@ fn spawn_background_scheduler(app: AppHandle) {
                 }
             }
 
-            // 2. Scheduled Cron / Interval Screen Reading (ONLY when cron_enabled == true)
-            let sr = state.settings.lock().unwrap().screen_read.clone();
-            if sr.cron_enabled {
+            // 2. Unified Scheduled Screen Read + Proactive Speaking (respects AFK & Stealth)
+            let (sr, afk_secs) = {
+                let cfg = state.settings.lock().unwrap();
+                (cfg.screen_read.clone(), cfg.companion.afk_sleep_secs)
+            };
+            if (sr.cron_enabled || sr.proactive_comment) && !stealth_active {
                 let now = Local::now();
                 let last_run = *state.last_screen_run.lock().unwrap();
                 if is_screen_read_due(
-                    sr.cron_enabled,
+                    true,
                     sr.interval_minutes,
                     &sr.cron_expression,
                     now,
                     last_run,
                 ) {
+                    // Skip while user is AFK / AFK sleep mode is active
+                    let idle_secs = tokio::task::spawn_blocking(oa_os::idle::system_idle_seconds)
+                        .await
+                        .unwrap_or(0);
+                    let afk_threshold = if afk_secs > 0 {
+                        u64::from(afk_secs)
+                    } else {
+                        300
+                    };
+                    if idle_secs >= afk_threshold {
+                        tracing::debug!(
+                            "Skipping scheduled screen/proactive tick: user AFK ({idle_secs}s >= {afk_threshold}s)"
+                        );
+                        continue;
+                    }
+
                     *state.last_screen_run.lock().unwrap() = Some(now);
-                    if let Ok((win_info, frame)) =
-                        perform_screen_capture(&app, sr.max_resolution, sr.window_title_only).await
-                    {
-                        let should_emit = match (&frame, sr.skip_if_unchanged) {
-                            (Some(f), true) => {
-                                let mut prev = state.last_dhash.lock().unwrap();
-                                let changed = is_screen_changed(*prev, f.dhash, 4);
-                                *prev = Some(f.dhash);
-                                changed
+                    tracing::info!(
+                        "Scheduled tick due (cron_enabled={}, proactive_comment={})",
+                        sr.cron_enabled,
+                        sr.proactive_comment
+                    );
+
+                    if sr.cron_enabled {
+                        match perform_screen_capture(&app, sr.max_resolution, sr.window_title_only)
+                            .await
+                        {
+                            Ok((win_info, frame)) => {
+                                let running_apps = if sr.include_running_apps {
+                                    tokio::task::spawn_blocking(|| read_running_apps(12))
+                                        .await
+                                        .unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                };
+                                let now_playing = if sr.include_now_playing {
+                                    tokio::task::spawn_blocking(read_now_playing)
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                } else {
+                                    None
+                                };
+                                let ctx_sig = format!(
+                                    "{}|{}",
+                                    win_info.title,
+                                    now_playing
+                                        .as_ref()
+                                        .map(|m| m.title.as_str())
+                                        .unwrap_or("")
+                                );
+                                let ctx_changed = {
+                                    let mut prev_sig = state.last_context_sig.lock().unwrap();
+                                    let diff = !ctx_sig.is_empty() && *prev_sig != ctx_sig;
+                                    *prev_sig = ctx_sig;
+                                    diff
+                                };
+                                let cache_empty = state.screen_cache.lock().unwrap().is_empty();
+                                let pixel_changed = match (&frame, sr.skip_if_unchanged) {
+                                    (Some(f), true) => {
+                                        let mut prev = state.last_dhash.lock().unwrap();
+                                        let diff = is_screen_changed(*prev, f.dhash, 2);
+                                        *prev = Some(f.dhash);
+                                        diff
+                                    }
+                                    (Some(f), false) => {
+                                        *state.last_dhash.lock().unwrap() = Some(f.dhash);
+                                        true
+                                    }
+                                    (None, _) => {
+                                        !win_info.title.is_empty() || !running_apps.is_empty()
+                                    }
+                                };
+                                let changed = !sr.skip_if_unchanged || pixel_changed || ctx_changed;
+
+                                if changed || cache_empty {
+                                    push_ram_screen_cache(
+                                        &state.screen_cache,
+                                        CachedScreenEntry {
+                                            captured_at: now.format("%H:%M:%S").to_string(),
+                                            window: win_info.clone(),
+                                            running_apps: running_apps.clone(),
+                                            image: frame.clone(),
+                                        },
+                                        sr.cache_frames,
+                                    );
+                                }
+
+                                if sr.proactive_comment && changed {
+                                    let _ = ensure_bubble_window(&app, false);
+                                    let media_note = now_playing
+                                        .as_ref()
+                                        .map(|m| m.summary())
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| format!(" | now playing: {s}"))
+                                        .unwrap_or_default();
+                                    let payload = ScreenCapturePayload {
+                                        prompt: format!(
+                                            "[Proactive Screen Glance — active window: {}{}] React naturally in 1–2 short, casual sentences ONLY to what is visible on screen right now (or the song playing). Do not mention unrelated background apps, old coding projects, or call the user Hana.",
+                                            if win_info.title.is_empty() { "Unknown" } else { &win_info.title },
+                                            media_note
+                                        ),
+                                        window: win_info,
+                                        running_apps,
+                                        now_playing,
+                                        image: frame,
+                                        scheduled: true,
+                                    };
+                                    tracing::info!("Emitting proactive screen comment");
+                                    let _ = app.emit("desktop:screen-captured", &payload);
+                                } else if sr.proactive_comment {
+                                    tracing::info!(
+                                        "Skipped proactive screen comment: screen, window, and song unchanged"
+                                    );
+                                }
                             }
-                            (Some(f), false) => {
-                                *state.last_dhash.lock().unwrap() = Some(f.dhash);
-                                true
+                            Err(err) => {
+                                tracing::warn!("Scheduled screen capture failed: {err}");
                             }
-                            (None, _) => !win_info.title.is_empty(),
-                        };
-                        if should_emit {
-                            let payload = ScreenCapturePayload {
-                                prompt: format!(
-                                    "[Scheduled Screen Check — active window: {}] Briefly note anything helpful or stay quiet if nothing needs attention.",
-                                    if win_info.title.is_empty() { "Unknown" } else { &win_info.title }
-                                ),
-                                window: win_info,
-                                image: frame,
-                                scheduled: true,
-                            };
-                            let _ = app.emit("desktop:screen-captured", &payload);
                         }
+                    } else if sr.proactive_comment && last_run.is_some() {
+                        // Proactive speaking without screenshots: trigger ai-speak-signal (with optional Now Playing)
+                        let _ = ensure_bubble_window(&app, false);
+                        let win_info = tokio::task::spawn_blocking(read_active_window)
+                            .await
+                            .unwrap_or_default();
+                        let now_playing = if sr.include_now_playing {
+                            tokio::task::spawn_blocking(read_now_playing)
+                                .await
+                                .ok()
+                                .flatten()
+                        } else {
+                            None
+                        };
+                        let _ = app.emit(
+                            "desktop:proactive-speak",
+                            serde_json::json!({
+                                "mode": "ai-speak-signal",
+                                "window": win_info,
+                                "nowPlaying": now_playing,
+                            }),
+                        );
                     }
                 }
             }
@@ -1022,7 +1443,9 @@ fn main() {
             backend: Mutex::new(BackendProcess::new()),
             boss_hidden: Mutex::new(false),
             last_dhash: Mutex::new(None),
+            last_context_sig: Mutex::new(String::new()),
             last_screen_run: Mutex::new(None),
+            screen_cache: Mutex::new(VecDeque::new()),
         })
         .invoke_handler(tauri::generate_handler![
             desktop_bootstrap,
@@ -1032,6 +1455,10 @@ fn main() {
             api_key_set,
             settings_test_connection,
             screen_capture_now,
+            screen_cache_get,
+            screen_cache_clear,
+            proactive_trigger_now,
+            os_now_playing,
             stealth_status,
             stealth_arm,
             stealth_disarm,
@@ -1044,6 +1471,7 @@ fn main() {
             pet_load_custom_sprite,
             pet_sprite_inventory,
             os_idle_seconds,
+            os_list_monitors,
             pet_set_speaking,
             pet_speak_reaction,
             bubble_toggle,
@@ -1064,6 +1492,8 @@ fn main() {
             if settings.companion.start_visible {
                 let _ = ensure_overlay_window(&handle);
             }
+            // Start hidden Bubble Chat WebSocket bridge so proactive speaking & calendar reminders work immediately
+            let _ = ensure_bubble_window(&handle, false);
             Ok(())
         })
         .run(tauri::generate_context!())

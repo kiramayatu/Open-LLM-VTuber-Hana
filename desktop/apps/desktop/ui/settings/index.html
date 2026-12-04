@@ -67,6 +67,12 @@
               <option value="neko-chibi">Midnight Neko Chibi (Dark / Sky)</option>
             </select>
           </label>
+          <label>
+            Display Monitor (you can also drag her directly across monitors)
+            <select id="monitorIndex">
+              <option value="">Auto (Drag Between Monitors)</option>
+            </select>
+          </label>
           <label class="row">
             <input id="walkEnabled" type="checkbox" />
             Walk / roam around the bottom desktop area
@@ -137,34 +143,61 @@
         </section>
 
         <section class="panel" id="tab-screen">
-          <h2>Screen Reading (Cron / On-Demand — Phase 3)</h2>
+          <h2>Screen Reading &amp; RAM Cache</h2>
           <p class="hint">
-            Disabled by default to keep CPU &amp; LLM usage near zero. On-demand capture works anytime via hotkey or Bubble Chat.
+            Screenshots are held in RAM only and never saved to disk. Turn on Scheduled Screen Reading to keep a rolling cache of recent frames and running apps.
           </p>
           <label class="row">
             <input id="cronEnabled" type="checkbox" />
-            Enable scheduled screen reading
+            Enable scheduled screen check &amp; RAM cache
           </label>
+          <div class="switch-row">
+            <div class="switch-text">
+              <strong>Proactive Speaking</strong>
+              <span class="hint">ON = Hana speaks proactively on schedule (comments on screen &amp; music if Screen Check is enabled, or natural check-ins if not). Pauses automatically when AFK or in Stealth Mode.</span>
+            </div>
+            <label class="switch" aria-label="Toggle Proactive Speaking">
+              <input id="proactiveComment" type="checkbox" />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
           <label>
-            Interval (minutes)
+            Check Interval (minutes, e.g. 5 or 10)
             <input id="intervalMinutes" type="number" min="1" max="240" />
           </label>
           <label>
-            Optional Cron Expression (overrides interval if set)
-            <input id="cronExpression" type="text" placeholder="e.g. */15 * * * *" />
+            RAM Cache Size (recent screenshots kept in memory: 1–5)
+            <input id="cacheFrames" type="number" min="1" max="5" />
+          </label>
+          <label class="row">
+            <input id="includeRunningApps" type="checkbox" />
+            Detect active window &amp; running apps/services
+          </label>
+          <label class="row">
+            <input id="includeNowPlaying" type="checkbox" />
+            Detect Now Playing music / media (Spotify, YouTube, VLC, etc.)
           </label>
           <label class="row">
             <input id="skipIfUnchanged" type="checkbox" />
-            Skip Vision LLM call when screen content hasn't changed
+            Skip capture / comment when screen hasn't changed
           </label>
           <label class="row">
             <input id="windowTitleOnly" type="checkbox" />
-            Lightweight mode: send active window title only (no screenshot pixels)
+            Lightweight mode: send active window &amp; running apps only (no screenshot pixels)
+          </label>
+          <label>
+            Optional Cron Expression (overrides interval if set)
+            <input id="cronExpression" type="text" placeholder="e.g. */5 * * * *" />
           </label>
           <label>
             Max Capture Resolution (px)
             <input id="maxResolution" type="number" min="640" max="2560" step="160" />
           </label>
+          <div class="actions-inline">
+            <button id="btn-test-proactive" class="secondary-btn" type="button">Test Proactive Now</button>
+            <button id="btn-clear-screen-cache" class="secondary-btn" type="button">Clear RAM Cache</button>
+            <span id="screen-cache-status" class="status-text"></span>
+          </div>
         </section>
 
         <section class="panel" id="tab-stealth">

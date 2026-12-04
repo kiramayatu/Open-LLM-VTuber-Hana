@@ -1,4 +1,5 @@
 import atexit
+import os
 import requests
 from loguru import logger
 from .openai_compatible_llm import AsyncLLM
@@ -28,8 +29,9 @@ class OllamaLLM(AsyncLLM):
             temperature=temperature,
         )
         try:
-            # preload model
-            logger.info("Preloading model for Ollama")
+            # preload model with a vision-friendly context window (default 8192)
+            num_ctx = int(os.getenv("OLV_OLLAMA_NUM_CTX", "8192"))
+            logger.info(f"Preloading model for Ollama (num_ctx={num_ctx})")
             # Send the POST request to preload model
             logger.debug(
                 requests.post(
@@ -37,6 +39,7 @@ class OllamaLLM(AsyncLLM):
                     json={
                         "model": model,
                         "keep_alive": keep_alive,
+                        "options": {"num_ctx": num_ctx},
                     },
                 )
             )

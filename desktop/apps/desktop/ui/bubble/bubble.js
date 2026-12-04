@@ -15,6 +15,8 @@ const state = {
   ws: null,
   reconnectTimer: null,
   streamingEl: null,
+  lastStreamAt: 0,
+  pendingProactiveMsg: null,
   audioQueue: [],
   playingAudio: false,
   liveWatch: false,
@@ -58,12 +60,24 @@ function playNextAudio() {
   const b64 = state.audioQueue.shift();
   state.playingAudio = true;
   const audio = new Audio(`data:audio/wav;base64,${b64}`);
+  let finished = false;
+  let watchdog = null;
   const done = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(watchdog);
     state.playingAudio = false;
     if (state.audioQueue.length === 0) {
       invoke?.("pet_set_speaking", { speaking: false }).catch(() => {});
     }
     playNextAudio();
+  };
+  watchdog = setTimeout(done, 18000);
+  audio.onloadedmetadata = () => {
+    if (!finished && Number.isFinite(audio.duration) && audio.duration > 0) {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(done, Math.min(30000, Math.ceil(audio.duration * 1000) + 2500));
+    }
   };
   audio.onplaying = () => {
     invoke?.("pet_set_speaking", { speaking: true }).catch(() => {});
@@ -92,11 +106,20 @@ function connectWs() {
     state.ws = ws;
     ws.onopen = () => {
       if (state.ws !== ws) return;
+      state.streamingEl = null;
       connDot.className = "dot online";
       connDot.title = "Connected";
+      if (state.pendingProactiveMsg) {
+        const queued = state.pendingProactiveMsg;
+        state.pendingProactiveMsg = null;
+        try {
+          ws.send(JSON.stringify(queued));
+        } catch (_) {}
+      }
     };
     ws.onclose = () => {
       if (state.ws !== ws) return;
+      state.streamingEl = null;
       connDot.className = "dot offline";
       connDot.title = "Disconnected — retrying…";
       clearTimeout(state.reconnectTimer);
@@ -115,6 +138,7 @@ function connectWs() {
         return;
       }
       if (msg.type === "audio") {
+        state.lastStreamAt = Date.now();
         const text = msg.display_text?.text || "";
         if (text) {
           if (!state.streamingEl) {
@@ -132,10 +156,12 @@ function connectWs() {
           playNextAudio();
         }
       } else if (msg.type === "full-text" && msg.text && msg.text !== "Connection established") {
+        state.lastStreamAt = Date.now();
         if (!state.streamingEl) appendMessage("assistant", msg.text);
       } else if (msg.type === "control" && msg.text === "conversation-chain-end") {
         state.streamingEl = null;
       } else if (msg.type === "error" && msg.message) {
+        state.streamingEl = null;
         appendMessage("system", `⚠ ${msg.message}`);
       }
     };
@@ -144,26 +170,109 @@ function connectWs() {
   }
 }
 
-function sendScreenPayloadToWs(payload) {
+function formatNowPlaying(np) {
+  if (!np || !np.title) return "";
+  let out = `"${np.title}"`;
+  if (np.artist) out += ` by ${np.artist}`;
+  const meta = [np.status, np.player ? `on ${np.player}` : ""].filter(Boolean).join(" ");
+  if (meta) out += ` (${meta})`;
+  return out;
+}
+
+function compressImageDataUrl(dataUrl, maxEdge = 1024, quality = 0.78) {
+  return new Promise((resolve) => {
+    if (!dataUrl || typeof dataUrl !== "string") {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 1024;
+        const h = img.naturalHeight || img.height || 576;
+        const scale = Math.min(1, maxEdge / Math.max(w, h));
+        const cw = Math.max(28, Math.round(w * scale));
+        const ch = Math.max(28, Math.round(h * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.getContext("2d").drawImage(img, 0, 0, cw, ch);
+        resolve({
+          data: canvas.toDataURL("image/jpeg", quality),
+          mime_type: "image/jpeg",
+        });
+      } catch (_) {
+        resolve({ data: dataUrl, mime_type: "image/png" });
+      }
+    };
+    img.onerror = () => resolve({ data: dataUrl, mime_type: "image/png" });
+    img.src = dataUrl;
+  });
+}
+
+function isHanaBusy() {
+  const activelyStreaming = Boolean(state.streamingEl) && Date.now() - state.lastStreamAt < 12000;
+  return activelyStreaming || state.playingAudio;
+}
+
+async function sendScreenPayloadToWs(payload) {
   if (!payload) return;
-  invoke?.("bubble_open");
+  if (payload.scheduled && isHanaBusy()) return;
+  if (!payload.scheduled || state.settings?.bubble?.autoOpenOnReminder !== false) {
+    invoke?.("bubble_open");
+  }
   if (!payload.scheduled) appendMessage("user", `📷 ${payload.prompt}`);
   state.streamingEl = null;
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    const msg = { type: "text-input", text: payload.prompt };
-    if (payload.image?.dataUrl) {
+
+  let promptText = payload.prompt;
+  if (!payload.scheduled) {
+    const ctx = [];
+    if (Array.isArray(payload.runningApps) && payload.runningApps.length > 0) {
+      ctx.push(`Running apps: ${payload.runningApps.join(", ")}`);
+    }
+    const npText = formatNowPlaying(payload.nowPlaying);
+    if (npText) {
+      ctx.push(`Now playing: ${npText}`);
+    }
+    if (ctx.length > 0) {
+      promptText = `[Desktop Context — ${ctx.join(" | ")}]\n${promptText}`;
+    }
+  }
+  const msg = { type: "text-input", text: promptText };
+  if (payload.image?.dataUrl) {
+    const maxEdge = Math.min(state.settings?.screenRead?.maxResolution || 1024, 1280);
+    const compressed = await compressImageDataUrl(payload.image.dataUrl, maxEdge, 0.78);
+    if (compressed?.data) {
       msg.images = [
         {
           source: "screen",
-          data: payload.image.dataUrl,
-          mime_type: payload.image.mimeType || "image/png",
+          data: compressed.data,
+          mime_type: compressed.mime_type,
         },
       ];
     }
+  }
+
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify(msg));
+  } else if (payload.scheduled) {
+    state.pendingProactiveMsg = msg;
+    connectWs();
   } else {
     appendMessage("system", "Not connected to server. Open ⚙ Settings → Connection to set your API key.");
   }
+}
+
+function sendProactiveSpeakToWs(payload) {
+  if (isHanaBusy()) return;
+  state.streamingEl = null;
+  const msg = { type: "ai-speak-signal" };
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+    state.pendingProactiveMsg = msg;
+    connectWs();
+    return;
+  }
+  state.ws.send(JSON.stringify(msg));
 }
 
 async function triggerScreenCapture(customPrompt) {
@@ -338,6 +447,53 @@ bubbleForm.addEventListener("submit", async (e) => {
     if (state.liveWatch) {
       const frame = await grabLiveFrameForTurn();
       if (frame) msg.images = [frame];
+      if (state.settings?.screenRead?.includeNowPlaying !== false && invoke) {
+        try {
+          const np = await invoke("os_now_playing");
+          const npText = formatNowPlaying(np);
+          if (npText) msg.text = `[Now playing: ${npText}]\n${text}`;
+        } catch (_) {}
+      }
+    } else if (state.settings?.screenRead?.cronEnabled && invoke) {
+      try {
+        const snap = await invoke("screen_cache_get");
+        const latestFrame = (snap?.frames || [])
+          .filter((f) => f?.image?.dataUrl)
+          .slice(-1)[0];
+        if (latestFrame?.image?.dataUrl) {
+          const maxEdge = Math.min(state.settings?.screenRead?.maxResolution || 1024, 1280);
+          const compressed = await compressImageDataUrl(latestFrame.image.dataUrl, maxEdge, 0.78);
+          if (compressed?.data) {
+            msg.images = [
+              {
+                source: "screen",
+                data: compressed.data,
+                mime_type: compressed.mime_type,
+              },
+            ];
+          }
+        }
+        const ctxParts = [];
+        if (snap?.activeWindow?.title) {
+          ctxParts.push(`Active window: ${snap.activeWindow.title}`);
+        }
+        if (Array.isArray(snap?.runningApps) && snap.runningApps.length > 0) {
+          ctxParts.push(`Running apps: ${snap.runningApps.join(", ")}`);
+        }
+        const npText = formatNowPlaying(snap?.nowPlaying);
+        if (npText) {
+          ctxParts.push(`Now playing: ${npText}`);
+        }
+        if (ctxParts.length > 0) {
+          msg.text = `[Desktop Context — ${ctxParts.join(" | ")}]\n${text}`;
+        }
+      } catch (_) {}
+    } else if (state.settings?.screenRead?.includeNowPlaying !== false && invoke) {
+      try {
+        const np = await invoke("os_now_playing");
+        const npText = formatNowPlaying(np);
+        if (npText) msg.text = `[Now playing: ${npText}]\n${text}`;
+      } catch (_) {}
     }
     state.ws.send(JSON.stringify(msg));
   } else {
@@ -378,6 +534,7 @@ async function init() {
     listen("desktop:stealth-updated", (ev) => updateStealthBadge(ev.payload));
     listen("desktop:trigger-screen-capture", () => triggerScreenCapture(null));
     listen("desktop:screen-captured", (ev) => sendScreenPayloadToWs(ev.payload));
+    listen("desktop:proactive-speak", (ev) => sendProactiveSpeakToWs(ev.payload));
     listen("desktop:ws-url-updated", (ev) => {
       if (typeof ev.payload === "string" && ev.payload) {
         state.wsUrl = ev.payload;
